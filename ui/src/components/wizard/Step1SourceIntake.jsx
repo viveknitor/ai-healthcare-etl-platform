@@ -84,6 +84,7 @@ export default function Step1SourceIntake({
 
   const allCols = fileData?.headers || [];
   const activeCols = selectedColumns.length > 0 ? selectedColumns : allCols;
+  const previewRows = (fileData?.all_rows || fileData?.sample_rows || []).slice(0, 10);
 
   const toggleCol = (col) => {
     if (!setSelectedColumns) return;
@@ -287,7 +288,7 @@ export default function Step1SourceIntake({
                         Columns ({activeCols.length}/{allCols.length})
                       </Button>
                     )}
-                    {fileData.sample_rows?.length > 0 && (
+                    {previewRows.length > 0 && (
                       <Button
                         size="sm"
                         variant="ghost"
@@ -302,7 +303,7 @@ export default function Step1SourceIntake({
                         ) : (
                           <>
                             <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-                            Preview ({Math.min(3, fileData.sample_rows.length)} rows)
+                            Preview ({previewRows.length} rows)
                           </>
                         )}
                       </Button>
@@ -358,11 +359,14 @@ export default function Step1SourceIntake({
                   </div>
                 )}
 
-                {showPreview && fileData.sample_rows?.length > 0 && (
-                  <div className="max-h-[200px] overflow-auto rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)]">
+                {showPreview && previewRows.length > 0 && (
+                  <div className="max-h-[240px] overflow-auto rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)]">
                     <table className="w-full border-collapse text-left text-xs">
                       <thead className="sticky top-0 bg-[var(--bg-subtle)] text-[var(--text-muted)]">
                         <tr className="border-b border-[var(--border-default)]">
+                          <th scope="col" className="whitespace-nowrap px-3 py-2 font-mono font-semibold">
+                            #
+                          </th>
                           {fileData.headers.map((h) => (
                             <th key={h} scope="col" className="whitespace-nowrap px-3 py-2 font-mono font-semibold">
                               {h}
@@ -371,8 +375,11 @@ export default function Step1SourceIntake({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[var(--border-default)]">
-                        {fileData.sample_rows.slice(0, 3).map((row, i) => (
+                        {previewRows.map((row, i) => (
                           <tr key={i}>
+                            <td className="whitespace-nowrap px-3 py-2 font-mono tabular-nums text-[var(--text-muted)]">
+                              {i + 1}
+                            </td>
                             {fileData.headers.map((h) => (
                               <td
                                 key={h}
