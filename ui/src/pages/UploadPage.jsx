@@ -11,6 +11,7 @@ import EditRecordModal from "@/components/modals/EditRecordModal.jsx";
 import InspectRecordModal from "@/components/modals/InspectRecordModal.jsx";
 import AddRecordModal from "@/components/modals/AddRecordModal.jsx";
 import DeliveryConfirmationModal from "@/components/modals/DeliveryConfirmationModal.jsx";
+import DeliveryCompleteModal from "@/components/modals/DeliveryCompleteModal.jsx";
 
 export default function UploadPage() {
   const s = useUploadIngestion();
@@ -21,6 +22,7 @@ export default function UploadPage() {
         currentStep={s.currentStep}
         onSelectStep={s.setCurrentStep}
         maxUnlockedStep={s.maxUnlockedStep}
+        isDelivered={s.isDelivered && (s.scenarioCounts.validated || 0) === 0}
       />
 
       {s.error && (
@@ -184,6 +186,14 @@ export default function UploadPage() {
           )
         }
         invalidCount={s.report?.summary?.counts?.invalid || 0}
+        targetResource={s.targetResource}
+        datasetName={s.datasetName}
+      />
+
+      <DeliveryCompleteModal
+        summary={s.deliveryCompleteSummary}
+        onClose={() => s.setDeliveryCompleteSummary(null)}
+        onDownloadReport={s.downloadReport}
         targetResource={s.targetResource}
         datasetName={s.datasetName}
       />

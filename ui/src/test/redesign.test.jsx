@@ -22,6 +22,8 @@ import EditRecordModal from "@/components/modals/EditRecordModal.jsx";
 import SidebarNav from "@/components/layout/SidebarNav.jsx";
 import Step1SourceIntake from "@/components/wizard/Step1SourceIntake.jsx";
 import AgentWorkflowVisualizer from "@/components/AgentWorkflowVisualizer.jsx";
+import StepperHeader from "@/components/wizard/StepperHeader.jsx";
+import DeliveryCompleteModal from "@/components/modals/DeliveryCompleteModal.jsx";
 import { useAppStore } from "@/stores/useAppStore.js";
 
 describe("exportReports utilities", () => {
@@ -215,7 +217,7 @@ describe("Redesigned UI components", () => {
     expect(screen.getByText("FHIR R4")).toBeInTheDocument();
     expect(screen.getByText("Connecting…")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /New Ingestion/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Ingestion$/i }));
     expect(onSelectTab).toHaveBeenCalledWith("upload");
 
     expect(screen.queryByRole("button", { name: /Slate/i })).not.toBeInTheDocument();
@@ -249,12 +251,17 @@ describe("Redesigned UI components", () => {
 
     expect(screen.getByText("Phase 1: Upload & Describe")).toBeInTheDocument();
     expect(screen.getByText("SOURCE DATA")).toBeInTheDocument();
+    expect(screen.getByText("Clinical Dataset Loaded")).toBeInTheDocument();
+    expect(screen.queryByText("Drop file here or browse")).not.toBeInTheDocument();
     expect(screen.getByText("WHAT WE'LL DO")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Next Step/i })).toBeEnabled();
 
     fireEvent.click(screen.getByRole("button", { name: /Columns \(3\/3\)/i }));
     fireEvent.click(screen.getByRole("button", { name: /FHIR Core/i }));
     expect(setSelectedColumns).toHaveBeenCalledWith(["memid", "dob"]);
+
+    fireEvent.click(screen.getByRole("button", { name: /Replace File/i }));
+    expect(screen.getByText("Drop file here or browse")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("tab", { name: /Sample Dataset/i }));
     fireEvent.click(screen.getByRole("button", { name: /Load Sample Data/i }));
@@ -279,5 +286,53 @@ describe("Redesigned UI components", () => {
     useAppStore.getState().resolveConfirm(true);
     await expect(promise).resolves.toBe(true);
     expect(useAppStore.getState().confirmRequest).toBeNull();
+  });
+
+  it("parseHumanDiagnostic explains Medplum OperationOutcome Invalid uri format clearly", () => {
+    const raw =
+      '400: {"resourceType":"OperationOutcome","issue":[{"severity":"error","code":"structure","details":{"text":"Invalid uri format"},"expression":["Patient.extension[1].url"]},{"severity":"error","code":"structure","details":{"text":"Invalid uri format"},"expression":["Patient.extension[2].url"]}]}';
+    const diag = parseHumanDiagnostic(raw, {}, "row-3");
+    expect(diag.title).toContain("Invalid FHIR URI Format");
+    expect(diag.field).toContain("Patient.extension[1].url");
+    expect(diag.aiInstructions[0]).toContain("Pre-Flight Validation");
+  });
+
+  it("StepperHeader shows past-tense labels for completed steps including Delivered", () => {
+    const { rerender } = render(
+      <StepperHeader currentStep={3} maxUnlockedStep={3} onSelectStep={() => {}} isDelivered={false} />
+    );
+    expect(screen.getByText("1. Uploaded")).toBeInTheDocument();
+    expect(screen.getByText("2. Mapped")).toBeInTheDocument();
+    expect(screen.getByText("3. Validate")).toBeInTheDocument();
+    expect(screen.getByText("4. Deliver")).toBeInTheDocument();
+
+    rerender(
+      <StepperHeader currentStep={4} maxUnlockedStep={4} onSelectStep={() => {}} isDelivered={true} />
+    );
+    expect(screen.getByText("3. Validated")).toBeInTheDocument();
+    expect(screen.getByText("4. Delivered")).toBeInTheDocument();
+  });
+
+  it("DeliveryCompleteModal displays delivered summary and triggers actions", () => {
+    const onClose = vi.fn();
+    const onDownloadReport = vi.fn();
+    render(
+      <DeliveryCompleteModal
+        summary={{ delivered: 10, created: 8, updated: 2, invalid: 1, failed: 0, total: 11 }}
+        onClose={onClose}
+        onDownloadReport={onDownloadReport}
+        targetResource="Patient"
+        datasetName="member_boundary_tests.csv"
+      />
+    );
+    expect(screen.getByText("Data Delivered to Medplum")).toBeInTheDocument();
+    expect(screen.getByText(/10 Patient records successfully delivered/i)).toBeInTheDocument();
+    expect(screen.getByText("8 created, 2 updated in Medplum FHIR R4.")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Audit CSV/i }));
+    expect(onDownloadReport).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: /Done/i }));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

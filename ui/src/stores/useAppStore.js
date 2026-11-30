@@ -13,9 +13,9 @@ export const TAB_META = {
     pageTitle: "Dashboard · SmartHealth ETL",
   },
   upload: {
-    label: "New Ingestion",
-    headerTitle: "New Ingestion",
-    pageTitle: "New Ingestion · SmartHealth ETL",
+    label: "Ingestion",
+    headerTitle: "Ingestion",
+    pageTitle: "Ingestion · SmartHealth ETL",
   },
   pipeline: {
     label: "Live Sync",

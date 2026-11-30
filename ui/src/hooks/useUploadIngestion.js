@@ -164,6 +164,7 @@ export function useUploadIngestion() {
   const [isAddingRecord, setIsAddingRecord] = useState(false);
   const [addRecordError, setAddRecordError] = useState("");
   const [confirmDeliveryModalOpen, setConfirmDeliveryModalOpen] = useState(false);
+  const [deliveryCompleteSummary, setDeliveryCompleteSummary] = useState(null);
 
   const streamAbortRef = useRef(null);
 
@@ -479,7 +480,16 @@ export function useUploadIngestion() {
           } else {
             setIsDelivered(true);
             setCurrentStep(4);
-            toast.success(`Delivered ${event.summary?.counts?.delivered || 0} records to Medplum`);
+            const c = event.summary?.counts || {};
+            setDeliveryCompleteSummary({
+              delivered: c.delivered || 0,
+              created: c.created || 0,
+              updated: c.updated || 0,
+              invalid: c.invalid || 0,
+              failed: c.failed || 0,
+              total: event.summary?.total || rowsToProcess.length,
+            });
+            toast.success(`Delivered ${c.delivered || 0} records to Medplum`);
           }
           refreshHealthAndStats();
         },
@@ -506,6 +516,15 @@ export function useUploadIngestion() {
         } else {
           setIsDelivered(true);
           setCurrentStep(4);
+          const c = batchReport.summary?.counts || {};
+          setDeliveryCompleteSummary({
+            delivered: c.delivered || 0,
+            created: c.created || 0,
+            updated: c.updated || 0,
+            invalid: c.invalid || 0,
+            failed: c.failed || 0,
+            total: batchReport.summary?.total || rowsToProcess.length,
+          });
         }
         refreshHealthAndStats();
       } catch (e) {
@@ -909,6 +928,8 @@ export function useUploadIngestion() {
     addRecordError,
     confirmDeliveryModalOpen,
     setConfirmDeliveryModalOpen,
+    deliveryCompleteSummary,
+    setDeliveryCompleteSummary,
     allHeaders,
     selectedColumns,
     setSelectedColumns,

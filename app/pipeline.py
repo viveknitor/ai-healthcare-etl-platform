@@ -6,7 +6,7 @@ from dataclasses import asdict, dataclass, field
 from .connectors.hapi import HapiClient
 from .connectors.medplum import MedplumClient
 from .logging_setup import get_logger
-from .mapping.engine import MISSING, get_path
+from .mapping.engine import MISSING, get_path, sanitize_uri_segment
 from .telemetry import telemetry
 from .validation import validate_fhir
 
@@ -249,9 +249,12 @@ def generate_dynamic_reconciliation(source_res: dict | None, target_res: dict | 
             if val is not MISSING and val is not None:
                 return val
             if "extension" in rule_target and "extension" in target:
-                target_url = f"urn:source:extension:{rule_source}"
+                candidate_urls = {
+                    f"urn:source:extension:{sanitize_uri_segment(rule_source)}",
+                    f"urn:source:extension:{rule_source}",
+                }
                 for ext in target.get("extension", []):
-                    if isinstance(ext, dict) and ext.get("url") == target_url:
+                    if isinstance(ext, dict) and ext.get("url") in candidate_urls:
                         for k, v in ext.items():
                             if k.startswith("value"):
                                 return v

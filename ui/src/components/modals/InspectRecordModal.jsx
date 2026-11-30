@@ -123,8 +123,16 @@ export default function InspectRecordModal({
       }
 
       if (tgtVal === undefined && rule.target?.includes("extension")) {
-        const extUrl = `urn:source:extension:${rule.source}`;
-        const found = (tgt.extension || []).find((e) => e?.url === extUrl);
+        const safeSeg =
+          String(rule.source || "")
+            .trim()
+            .replace(/[^A-Za-z0-9._~-]+/g, "-")
+            .replace(/^-+|-+$/g, "") || "field";
+        const extUrls = new Set([
+          `urn:source:extension:${safeSeg}`,
+          `urn:source:extension:${rule.source}`,
+        ]);
+        const found = (tgt.extension || []).find((e) => extUrls.has(e?.url));
         if (found) {
           const valKey = Object.keys(found).find((k) => k.startsWith("value"));
           if (valKey) tgtVal = found[valKey];

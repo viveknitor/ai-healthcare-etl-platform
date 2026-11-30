@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   FileSpreadsheet,
   ChevronUp,
@@ -10,6 +10,8 @@ import {
   ShieldCheck,
   Send,
   Database,
+  CheckCircle2,
+  RefreshCw,
 } from "lucide-react";
 import DropZone from "@/components/ui/DropZone.jsx";
 import Button from "@/components/ui/Button.jsx";
@@ -70,8 +72,15 @@ export default function Step1SourceIntake({
   busy,
 }) {
   const [sourceMode, setSourceMode] = useState("upload"); // "upload" | "sample"
+  const [replacingFile, setReplacingFile] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
   const [showColumns, setShowColumns] = useState(false);
+
+  useEffect(() => {
+    setReplacingFile(false);
+  }, [fileData]);
+
+  const showDropArea = !fileData || replacingFile;
 
   const allCols = fileData?.headers || [];
   const activeCols = selectedColumns.length > 0 ? selectedColumns : allCols;
@@ -119,52 +128,94 @@ export default function Step1SourceIntake({
                 <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
                   SOURCE DATA
                 </div>
-                <h3 className="m-0 text-base font-bold text-[var(--text-primary)]">
-                  Upload Clinical File
-                </h3>
+                <div className="flex items-center gap-2">
+                  <h3 className="m-0 text-base font-bold text-[var(--text-primary)]">
+                    {showDropArea ? "Upload Clinical File" : "Clinical Dataset Loaded"}
+                  </h3>
+                  {!showDropArea && (
+                    <Badge tone="ok" icon={CheckCircle2}>
+                      Ready
+                    </Badge>
+                  )}
+                </div>
               </div>
 
-              <SegmentedTabs
-                ariaLabel="Source input mode"
-                value={sourceMode}
-                onChange={setSourceMode}
-                items={[
-                  { value: "upload", label: "File Upload", icon: UploadCloud },
-                  { value: "sample", label: "Sample Dataset", icon: Zap },
-                ]}
-              />
+              <div className="flex items-center gap-2">
+                {!showDropArea ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={Boolean(busy)}
+                    onClick={() => {
+                      setSourceMode("upload");
+                      setReplacingFile(true);
+                    }}
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                    Replace File
+                  </Button>
+                ) : (
+                  <>
+                    <SegmentedTabs
+                      ariaLabel="Source input mode"
+                      value={sourceMode}
+                      onChange={setSourceMode}
+                      items={[
+                        { value: "upload", label: "File Upload", icon: UploadCloud },
+                        { value: "sample", label: "Sample Dataset", icon: Zap },
+                      ]}
+                    />
+                    {fileData && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setReplacingFile(false)}
+                      >
+                        Cancel
+                      </Button>
+                    )}
+                  </>
+                )}
+              </div>
             </div>
 
-            {sourceMode === "upload" ? (
-              <DropZone
-                onFileSelected={onFileUpload}
-                busy={busy === "upload"}
-                disabled={Boolean(busy)}
-              />
-            ) : (
-              <div className="flex flex-col items-center justify-center gap-3 rounded-[var(--radius-lg)] border-2 border-dashed border-[var(--border-strong)] bg-[var(--bg-subtle)]/70 px-6 py-10 text-center">
-                <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-[var(--brand-border)] bg-[var(--brand-bg)] text-[var(--brand)]">
-                  <Zap className="h-6 w-6" aria-hidden="true" />
-                </div>
-                <div className="space-y-1">
-                  <div className="text-sm font-bold text-[var(--text-primary)]">
-                    PlanData Patient Sample
+            {showDropArea &&
+              (sourceMode === "upload" ? (
+                <DropZone
+                  onFileSelected={(file) => {
+                    setReplacingFile(false);
+                    onFileUpload(file);
+                  }}
+                  busy={busy === "upload"}
+                  disabled={Boolean(busy)}
+                />
+              ) : (
+                <div className="flex flex-col items-center justify-center gap-3 rounded-[var(--radius-lg)] border-2 border-dashed border-[var(--border-strong)] bg-[var(--bg-subtle)]/70 px-6 py-10 text-center">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-[var(--brand-border)] bg-[var(--brand-bg)] text-[var(--brand)]">
+                    <Zap className="h-6 w-6" aria-hidden="true" />
                   </div>
-                  <p className="m-0 text-xs text-[var(--text-muted)]">
-                    Built-in clinical table (10 rows) for quick end-to-end testing.
-                  </p>
+                  <div className="space-y-1">
+                    <div className="text-sm font-bold text-[var(--text-primary)]">
+                      PlanData Patient Sample
+                    </div>
+                    <p className="m-0 text-xs text-[var(--text-muted)]">
+                      Built-in clinical table (10 rows) for quick end-to-end testing.
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    loading={busy === "upload"}
+                    onClick={() => {
+                      setReplacingFile(false);
+                      onLoadSample();
+                    }}
+                  >
+                    <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+                    Load Sample Data
+                  </Button>
                 </div>
-                <Button
-                  size="sm"
-                  variant="primary"
-                  loading={busy === "upload"}
-                  onClick={onLoadSample}
-                >
-                  <Zap className="h-3.5 w-3.5" aria-hidden="true" />
-                  Load Sample Data
-                </Button>
-              </div>
-            )}
+              ))}
 
             {/* Inline Dataset Config & Collapsible Preview */}
             {fileData && (
@@ -356,13 +407,16 @@ export default function Step1SourceIntake({
             </div>
 
             <p className="m-0 text-xs leading-relaxed text-[var(--text-muted)]">
-              Upload a file to start. Four stages run in sequence:
+              {fileData
+                ? "Dataset loaded. Click Next Step to synthesize FHIR R4 mappings:"
+                : "Upload a file to start. Four stages run in sequence:"}
             </p>
 
             <ol className="m-0 list-none space-y-2.5 p-0">
               {PIPELINE_STAGES.map((st) => {
                 const Icon = st.icon;
                 const isDone = Boolean(fileData && st.doneWhenLoaded);
+                const isNextReady = Boolean(fileData && st.num === 2);
                 return (
                   <li
                     key={st.num}
@@ -382,8 +436,8 @@ export default function Step1SourceIntake({
                       </div>
                     </div>
 
-                    <Badge tone={isDone ? "ok" : "neutral"} className="shrink-0">
-                      {isDone ? "Done" : st.idleTag}
+                    <Badge tone={isDone ? "ok" : isNextReady ? "brand" : "neutral"} className="shrink-0">
+                      {isDone ? "Done" : isNextReady ? "Ready" : st.idleTag}
                     </Badge>
                   </li>
                 );

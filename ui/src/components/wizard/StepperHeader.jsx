@@ -3,13 +3,18 @@ import { Check } from "lucide-react";
 import { cn } from "@/utils/cn.js";
 
 export const WIZARD_STEPS = [
-  { step: 1, title: "Upload" },
-  { step: 2, title: "Mapping" },
-  { step: 3, title: "Validate" },
-  { step: 4, title: "Deliver" },
+  { step: 1, title: "Upload", completedTitle: "Uploaded" },
+  { step: 2, title: "Mapping", completedTitle: "Mapped" },
+  { step: 3, title: "Validate", completedTitle: "Validated" },
+  { step: 4, title: "Deliver", completedTitle: "Delivered" },
 ];
 
-export default function StepperHeader({ currentStep, onSelectStep, maxUnlockedStep = 1 }) {
+export default function StepperHeader({
+  currentStep,
+  onSelectStep,
+  maxUnlockedStep = 1,
+  isDelivered = false,
+}) {
   return (
     <nav
       aria-label="Ingestion workflow steps"
@@ -17,8 +22,8 @@ export default function StepperHeader({ currentStep, onSelectStep, maxUnlockedSt
     >
       <ol className="m-0 flex flex-wrap items-center justify-between gap-2 list-none p-0">
         {WIZARD_STEPS.map((s, idx) => {
-          const isCurrent = currentStep === s.step;
-          const isCompleted = currentStep > s.step;
+          const isCompleted = s.step === 4 ? Boolean(isDelivered) : currentStep > s.step;
+          const isCurrent = currentStep === s.step && !isCompleted;
           const isUnlocked = s.step <= maxUnlockedStep;
 
           return (
@@ -62,7 +67,7 @@ export default function StepperHeader({ currentStep, onSelectStep, maxUnlockedSt
                         : "font-medium text-[var(--text-muted)]"
                     )}
                   >
-                    {s.step}. {s.title}
+                    {s.step}. {isCompleted ? s.completedTitle : s.title}
                   </span>
                 </button>
               </li>

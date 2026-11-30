@@ -16,7 +16,7 @@ export const NAV_GROUPS = [
     heading: "Ingest",
     items: [
       { id: "overview", label: "Dashboard", icon: LayoutDashboard },
-      { id: "upload", label: "New Ingestion", icon: Rocket },
+      { id: "upload", label: "Ingestion", icon: Rocket },
     ],
   },
   {

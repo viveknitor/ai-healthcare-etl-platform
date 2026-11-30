@@ -255,6 +255,29 @@ export function parseHumanDiagnostic(rawErr, rowData = {}, sourceId = "") {
     };
   }
 
+  // 6. FHIR R4 URI format violation (e.g., Medplum OperationOutcome Invalid uri format)
+  if (str.includes("Invalid uri format") || (str.includes("OperationOutcome") && str.includes(".url"))) {
+    const exprMatches = [...str.matchAll(/"expression":\s*\[\s*"([^"]+)"\s*\]/g)].map((m) => m[1]);
+    const exprLabel = exprMatches.length > 0 ? exprMatches.join(", ") : "extension[*].url";
+    const isExtensionUrl = exprLabel.includes("extension");
+    return {
+      field: exprLabel,
+      col: null,
+      title: `Invalid FHIR URI Format (${exprLabel})`,
+      explanation: isExtensionUrl
+        ? `Medplum rejected ${exprLabel} because FHIR R4 extension URLs cannot contain spaces or unencoded special characters (often caused by source column headers with spaces or '/').`
+        : `Medplum rejected ${exprLabel} because FHIR R4 uri fields cannot contain spaces or invalid URI characters.`,
+      badValue: exprLabel,
+      suggestedFix: null,
+      aiInstructions: [
+        isExtensionUrl
+          ? "Re-run Pre-Flight Validation in Step 3 so the mapping engine regenerates sanitized urn:source:extension:* URIs."
+          : "Verify the target URI/system field in Mapping Studio contains no spaces or invalid characters.",
+        "If using a custom saved contract, ensure any explicit extension[].url values are valid RFC 3986 URIs.",
+      ],
+    };
+  }
+
   const cleanMsg = str.replace(/https:\/\/errors\.pydantic\.dev[^\s]*/g, "").trim();
   return {
     field: "general",
