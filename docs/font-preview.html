@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SmartHealth ETL — UI Font Preview</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <style>
+    :root {
+      --active-font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --active-size: 14px;
+      --mono-font: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --bg-canvas: #f7f9fc;
+      --bg-surface: #ffffff;
+      --bg-subtle: #f1f5f9;
+      --border: #dce3ee;
+      --text-primary: #0f172a;
+      --text-secondary: #334155;
+      --text-muted: #475569;
+      --brand: #1d4ed8;
+      --brand-bg: #eff6ff;
+      --brand-border: #bfdbfe;
+      --ok: #047857;
+      --ok-bg: #ecfdf5;
+      --ok-border: #a7f3d0;
+      --bad: #b91c1c;
+      --bad-bg: #fef2f2;
+      --bad-border: #fecaca;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: var(--active-font);
+      font-size: var(--active-size);
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 24px;
+      background: #161b33;
+      color: #ffffff;
+      border-bottom: 1px solid rgba(255,255,255,0.1);
+    }
+    .toolbar-title {
+      font-weight: 700;
+      font-size: 14px;
+      letter-spacing: -0.01em;
+    }
+    .toolbar-sub {
+      font-size: 12px;
+      color: #cbd5e1;
+    }
+    .btn-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .font-btn {
+      border: 1px solid rgba(255,255,255,0.2);
+      background: rgba(255,255,255,0.08);
+      color: #e2e8f0;
+      padding: 7px 13px;
+      border-radius: 8px;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .font-btn:hover { background: rgba(255,255,255,0.16); color: #fff; }
+    .font-btn.active {
+      background: #2563eb;
+      border-color: #60a5fa;
+      color: #fff;
+      box-shadow: 0 2px 8px rgba(37, 99, 235, 0.4);
+    }
+
+    .container {
+      max-width: 1120px;
+      margin: 24px auto;
+      padding: 0 20px 40px;
+      display: grid;
+      gap: 20px;
+    }
+
+    .card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+    }
+
+    .kicker {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+    }
+    h1, h2, h3 {
+      margin: 4px 0 6px;
+      letter-spacing: -0.015em;
+      color: var(--text-primary);
+    }
+    h1 { font-size: 1.5rem; font-weight: 700; }
+    h2 { font-size: 1.125rem; font-weight: 700; }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+    }
+    .kpi-val {
+      font-size: 1.75rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      margin: 8px 0 4px;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      border: 1px solid transparent;
+    }
+    .badge.ok { background: var(--ok-bg); color: var(--ok); border-color: var(--ok-border); }
+    .badge.brand { background: var(--brand-bg); color: var(--brand); border-color: var(--brand-border); }
+    .badge.bad { background: var(--bad-bg); color: var(--bad); border-color: var(--bad-border); }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.85em;
+    }
+    th {
+      text-align: left;
+      padding: 10px 12px;
+      background: var(--bg-subtle);
+      color: var(--text-muted);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      border-bottom: 1px solid var(--border);
+    }
+    td {
+      padding: 11px 12px;
+      border-bottom: 1px solid #e9eef5;
+      vertical-align: middle;
+    }
+    .mono { font-family: var(--mono-font); font-size: 0.92em; }
+
+    .alert-box {
+      border: 1px solid var(--bad-border);
+      background: var(--bad-bg);
+      border-radius: 10px;
+      padding: 14px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .action-btn {
+      background: #047857;
+      color: #fff;
+      border: none;
+      border-radius: 7px;
+      padding: 8px 14px;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <div>
+      <div class="toolbar-title">SmartHealth ETL — Live Font Preview</div>
+      <div class="toolbar-sub" id="active-meta">Current: Inter Variable · 14px (Body) + JetBrains Mono</div>
+    </div>
+    <div class="btn-group">
+      <button class="font-btn active" onclick="setFont('inter14', this)">Inter 14px (Current)</button>
+      <button class="font-btn" onclick="setFont('inter15', this)">Inter 15px</button>
+      <button class="font-btn" onclick="setFont('jakarta', this)">Plus Jakarta Sans 15px</button>
+      <button class="font-btn" onclick="setFont('ibm', this)">IBM Plex Sans 15px</button>
+      <button class="font-btn" onclick="setFont('ibm16', this)">IBM Plex Sans 16px</button>
+      <button class="font-btn" onclick="setFont('ibm17', this)">IBM Plex Sans 17px</button>
+      <button class="font-btn" onclick="setFont('system', this)">System UI 15px</button>
+    </div>
+  </div>
+
+  <div class="container">
+    <div class="card">
+      <span class="badge ok">HL7 FHIR R4 Enterprise Interoperability System</span>
+      <h1>Clinical Data Ingestion &amp; Reconciliation</h1>
+      <p style="margin:0; color:var(--text-secondary);">
+        Autonomous multi-agent ETL pipeline reconciling PlanData, Excel, CSV, and HAPI FHIR feeds into Medplum with human-governed mapping contracts and zero data loss.
+      </p>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="card">
+        <div class="kicker">Clinical Quality Rate</div>
+        <div class="kpi-val" style="color:var(--ok);">99.0%</div>
+        <span class="badge ok">Certified</span>
+      </div>
+      <div class="card">
+        <div class="kicker">Records Processed</div>
+        <div class="kpi-val" style="color:var(--brand);">4,254</div>
+        <span class="badge brand">27 runs • 1,075 persisted</span>
+      </div>
+      <div class="card">
+        <div class="kicker">Peak Delivery Velocity</div>
+        <div class="kpi-val">219 rec/s</div>
+        <span class="badge brand">SSE Stream</span>
+      </div>
+    </div>
+
+    <div class="card" style="display:grid; gap:14px;">
+      <div>
+        <div class="kicker">Phase 4: Deliver &amp; Audit</div>
+        <h2>Reconciliation &amp; Quarantine Sample</h2>
+      </div>
+
+      <div class="alert-box">
+        <div>
+          <div style="font-weight:700; color:var(--bad); font-size:13px;">
+            Clinical Validation Notice: Date of Birth Format Violation
+          </div>
+          <div style="font-size:12px; color:var(--text-secondary); margin-top:2px;">
+            The date <span class="mono">'2025-02-30'</span> in <span class="mono">'dob'</span> is not a valid calendar date; closest valid date is <span class="mono">'2025-02-28'</span>.
+          </div>
+        </div>
+        <button class="action-btn" type="button">Apply Fix: 2025-02-28</button>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Source Identifier</th>
+            <th>Clinical / Demographics</th>
+            <th>Target Medplum Link</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="mono">10</td>
+            <td>
+              <div class="mono" style="font-weight:600;">MEM000000000010</div>
+              <div style="font-size:11px; color:var(--text-muted);">Tag: healthcare_member_test_dataset_30</div>
+            </td>
+            <td>
+              <div style="font-weight:600;">Tara Mehta</div>
+              <div style="font-size:12px; color:var(--text-muted);">Gender: female | DOB: 2005-05-26</div>
+            </td>
+            <td class="mono" style="color:var(--ok);">Validated (Ready)</td>
+            <td><span class="badge brand">Validated</span></td>
+          </tr>
+          <tr style="background:rgba(254,242,242,0.45);">
+            <td class="mono">12</td>
+            <td>
+              <div class="mono" style="font-weight:600;">MEM000000000012</div>
+              <div style="font-size:11px; color:var(--text-muted);">Tag: healthcare_member_test_dataset_30</div>
+            </td>
+            <td>
+              <div style="font-weight:600; color:var(--bad);">Aditi Bose</div>
+              <div style="font-size:12px; color:var(--text-muted);">Gender: female | DOB: 2025-02-30</div>
+            </td>
+            <td>—</td>
+            <td>
+              <span class="badge bad">Quarantined</span>
+              <div style="font-size:11px; color:var(--bad); margin-top:4px;">
+                birthDate: Date of Birth Format Violation — Suggested fix: '2025-02-28'
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    const PRESETS = {
+      inter14: {
+        font: '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+        size: '14px',
+        meta: 'Current: Inter Variable · 14px (Body) + JetBrains Mono'
+      },
+      inter15: {
+        font: '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+        size: '15px',
+        meta: 'Option: Inter Variable · 15px (Body) + JetBrains Mono'
+      },
+      jakarta: {
+        font: '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+        size: '15px',
+        meta: 'Option: Plus Jakarta Sans · 15px (Body) + JetBrains Mono'
+      },
+      ibm: {
+        font: '"IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+        size: '15px',
+        meta: 'Option: IBM Plex Sans · 15px (Body) + JetBrains Mono'
+      },
+      ibm16: {
+        font: '"IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+        size: '16px',
+        meta: 'Option: IBM Plex Sans · 16px (Body) + JetBrains Mono'
+      },
+      ibm17: {
+        font: '"IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+        size: '17px',
+        meta: 'Option: IBM Plex Sans · 17px (Body) + JetBrains Mono'
+      },
+      system: {
+        font: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+        size: '15px',
+        meta: 'Option: System UI · 15px (Body) + JetBrains Mono'
+      }
+    };
+
+    function setFont(key, btn) {
+      const p = PRESETS[key];
+      document.documentElement.style.setProperty('--active-font', p.font);
+      document.documentElement.style.setProperty('--active-size', p.size);
+      document.getElementById('active-meta').textContent = p.meta;
+      document.querySelectorAll('.font-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+    }
+  </script>
+</body>
+</html>
