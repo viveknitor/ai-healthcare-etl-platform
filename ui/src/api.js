@@ -48,9 +48,11 @@ async function call(path, body, options = {}) {
 
 export const api = {
   health: (opts) => call("/health", undefined, { timeoutMs: 6000, ...opts }),
-  getServicesHealth: (opts) => call("/health/services", undefined, { timeoutMs: 8000, ...opts }),
+  getServicesHealth: (refresh = false, opts) =>
+    call(`/health/services${refresh ? "?refresh=true" : ""}`, undefined, { timeoutMs: 8000, ...opts }),
   getOverviewStats: (opts) => call("/stats/overview", undefined, { timeoutMs: 8000, ...opts }),
-  resetOverviewStats: (opts) => call("/stats/reset", {}, { timeoutMs: 8000, ...opts }),
+  resetOverviewStats: (baseline = true, opts) =>
+    call(`/stats/reset?baseline=${baseline}`, {}, { timeoutMs: 8000, ...opts }),
 
   runPipeline: (count, dry_run, offset = 0, resource_type = "Patient", opts) =>
     call("/pipelines/hapi-to-medplum", { count, dry_run, offset, resource_type }, { timeoutMs: 120000, ...opts }),

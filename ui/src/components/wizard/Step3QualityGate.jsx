@@ -35,10 +35,31 @@ export default function Step3QualityGate({
   onViewInvalid,
 }) {
   const invalidCount = report?.summary?.counts?.invalid || 0;
+  const failedCount = report?.summary?.counts?.failed || 0;
+  const attentionCount = invalidCount + failedCount;
   const totalCount = report?.summary?.total || fileData?.total_rows || 0;
-  const validCount = Math.max(0, totalCount - invalidCount);
+  const pendingValidCount = report?.summary?.counts?.dry_run || 0;
+  const deliveredCount = report?.summary?.counts?.delivered || 0;
+  const isDeliveredComplete = deliveredCount > 0 && pendingValidCount === 0;
+  const canDeliver = pendingValidCount > 0;
+  const validCount = pendingValidCount > 0 ? pendingValidCount : Math.max(0, totalCount - attentionCount);
   const hasValidationErrors = invalidCount > 0;
   const is100PercentValid = (isValidated || Boolean(report)) && invalidCount === 0;
+
+  let deliverLabel = "⚡ Ingest Validated (0)";
+  if (busy === "ingest") {
+    deliverLabel = "⚡ Ingesting to Medplum in Progress…";
+  } else if (pendingValidCount > 0 && deliveredCount > 0) {
+    deliverLabel = `⚡ Ingest ${pendingValidCount} Pending to Medplum`;
+  } else if (pendingValidCount > 0 && attentionCount > 0) {
+    deliverLabel = `⚡ Ingest Validated (${pendingValidCount}) (Quarantine ${attentionCount})`;
+  } else if (pendingValidCount > 0) {
+    deliverLabel = `⚡ Ingest All (${pendingValidCount}) to Medplum`;
+  } else if (isDeliveredComplete && attentionCount > 0) {
+    deliverLabel = `✓ Delivered ${deliveredCount} to Medplum (${attentionCount} Excluded)`;
+  } else if (isDeliveredComplete) {
+    deliverLabel = `✓ Delivered All (${deliveredCount}) to Medplum`;
+  }
 
   return (
     <div className="space-y-4">
@@ -70,13 +91,31 @@ export default function Step3QualityGate({
 
           {report && onInitiateDelivery && (
             <Button
-              variant="success"
-              disabled={Boolean(busy) || validCount === 0}
+              variant={isDeliveredComplete && busy !== "ingest" ? "secondary" : "success"}
+              disabled={Boolean(busy) || !canDeliver}
+              title={
+                isDeliveredComplete
+                  ? `All ${deliveredCount} valid records are delivered to Medplum. Re-validate schema or edit/add a record in Step 4 to sync again.`
+                  : "Stream validated records to Medplum"
+              }
               onClick={onInitiateDelivery}
+              className={
+                isDeliveredComplete && busy !== "ingest"
+                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700"
+                  : undefined
+              }
             >
-              <Send className="h-4 w-4" aria-hidden="true" />
-              {invalidCount > 0
-                ? `Deliver ${validCount} Valid`
+              {isDeliveredComplete && busy !== "ingest" ? (
+                <CheckCircle2 className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+              ) : (
+                <Send className="h-4 w-4" aria-hidden="true" />
+              )}
+              {isDeliveredComplete
+                ? attentionCount > 0
+                  ? `Delivered ${deliveredCount} (${attentionCount} Held)`
+                  : `Delivered All ${deliveredCount}`
+                : attentionCount > 0
+                ? `Deliver ${pendingValidCount} Valid`
                 : `Deliver (${validCount})`}
             </Button>
           )}
@@ -295,12 +334,16 @@ export default function Step3QualityGate({
         <div className="text-xs">
           {hasValidationErrors && (
             <span className="font-medium text-[var(--warn)]">
-              {validCount} validated records ready for Medplum; {invalidCount} quarantined records will be held safely.
+              {isDeliveredComplete
+                ? `${deliveredCount} valid records delivered to Medplum; ${invalidCount} quarantined records remain held safely.`
+                : `${validCount} validated records ready for Medplum; ${invalidCount} quarantined records will be held safely.`}
             </span>
           )}
           {is100PercentValid && (
             <span className="font-medium text-[var(--ok)]">
-              All {totalCount} records certified and ready for live Medplum delivery.
+              {isDeliveredComplete
+                ? `All ${deliveredCount} records delivered to Medplum.`
+                : `All ${totalCount} records certified and ready for live Medplum delivery.`}
             </span>
           )}
         </div>

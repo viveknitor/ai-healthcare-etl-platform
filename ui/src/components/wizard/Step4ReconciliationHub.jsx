@@ -54,9 +54,13 @@ export default function Step4ReconciliationHub({
   onInspectRecord,
   onBulkFix,
 }) {
-  const validCount = (scenarioCounts.validated || 0) + (scenarioCounts.delivered || 0);
+  const pendingValidCount = scenarioCounts.validated || 0;
+  const deliveredCount = scenarioCounts.delivered || 0;
   const invalidCount = scenarioCounts.invalid || 0;
-  const canDeliver = validCount > 0;
+  const failedCount = scenarioCounts.failed || 0;
+  const attentionCount = invalidCount + failedCount;
+  const isDeliveredComplete = deliveredCount > 0 && pendingValidCount === 0;
+  const canDeliver = pendingValidCount > 0;
   const totalQuarantined = (scenarioCounts.invalid || 0) + (scenarioCounts.failed || 0);
   const fixableGroups = groupFixableQuarantineIssues(
     report?.results || [],
@@ -199,17 +203,38 @@ export default function Step4ReconciliationHub({
             </Button>
           )}
           <Button
-            variant="success"
+            variant={isDeliveredComplete && busy !== "ingest" ? "secondary" : "success"}
             loading={busy === "ingest"}
             disabled={!canDeliver || (Boolean(busy) && busy !== "ingest")}
+            title={
+              isDeliveredComplete
+                ? `All ${deliveredCount} valid records are delivered to Medplum. Re-validate in Step 3 or edit/add a record to sync again.`
+                : "Stream validated records to Medplum"
+            }
             onClick={() => onRunIngestion(false)}
+            className={
+              isDeliveredComplete && busy !== "ingest"
+                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700"
+                : undefined
+            }
           >
-            {busy !== "ingest" && <Send className="h-4 w-4" aria-hidden="true" />}
+            {busy !== "ingest" &&
+              (isDeliveredComplete ? (
+                <CheckCircle2 className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+              ) : (
+                <Send className="h-4 w-4" aria-hidden="true" />
+              ))}
             {busy === "ingest"
               ? "Delivering…"
-              : invalidCount > 0
-              ? `Deliver ${validCount} Valid`
-              : `Deliver (${validCount || fileData?.total_rows || 0})`}
+              : isDeliveredComplete
+              ? attentionCount > 0
+                ? `Delivered ${deliveredCount} (${attentionCount} Held)`
+                : `Delivered All ${deliveredCount}`
+              : pendingValidCount > 0 && deliveredCount > 0
+              ? `Deliver ${pendingValidCount} Pending`
+              : attentionCount > 0
+              ? `Deliver ${pendingValidCount} Valid`
+              : `Deliver (${pendingValidCount || fileData?.total_rows || 0})`}
           </Button>
         </div>
       </div>

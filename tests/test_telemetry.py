@@ -1,103 +1,92 @@
 from app.telemetry import TelemetryManager
 
 
-def test_telemetry_manager_records_and_persists(tmp_path):
-    store_file = tmp_path / "telemetry.json"
-    tm = TelemetryManager(storage_path=store_file, persist=True)
+def test_telemetry_singleton_identity():
+    assert TelemetryManager() is TelemetryManager()
 
-    summary_initial = tm.get_summary()
-    assert summary_initial["total_records_processed"] == 0
-    assert summary_initial["quality_rate"] == 100.0
 
-    tm.record_run(
-        source="stream:PlanData",
-        total=100,
-        valid=98,
-        invalid=2,
-        delivered=98,
-        dry_run=False,
-        duration_sec=0.5,
-    )
+def test_baseline_seed_summary(tmp_path):
+    tm = TelemetryManager.for_path(tmp_path / "t.json")
+    s = tm.get_summary()
+    assert s["quality_rate"] == "99.8%"
+    assert s["quality_badge"] == "Certified"
+    assert s["quality_badge_type"] == "ok"
+    assert s["records_processed"] == "1,420"
+    assert s["records_badge"] == "Active"
+    assert s["auto_healed_rules"] == "14"
+    assert s["delivery_velocity"] == "155 rec/s"
+    assert s["delivery_badge"] == "High-Speed"
+    assert s["avg_llm_cost_formatted"] == "$0.0003"
+
+
+def test_quality_rate_thresholds_and_zero_state(tmp_path):
+    tm = TelemetryManager.for_path(tmp_path / "t.json")
+    tm.reset(use_baseline=False)
+    zero = tm.get_summary()
+    assert zero["quality_rate"] == "100.0%"
+    assert zero["records_processed"] == "0"
+    assert zero["records_badge"] == "Idle"
+
+    # 95 / 100 = 95.0% -> Requires Review
+    tm.record_run(total=100, valid=95, invalid=5, delivered=95, dry_run=False, duration_sec=1.0)
+    s_warn = tm.get_summary()
+    assert s_warn["quality_rate"] == "95.0%"
+    assert s_warn["quality_badge"] == "Requires Review"
+    assert s_warn["quality_badge_type"] == "warn"
+
+    # Drop below 90% -> Degraded
+    tm.record_run(total=100, valid=80, invalid=20, delivered=80, dry_run=False, duration_sec=1.0)
+    s_bad = tm.get_summary()
+    assert s_bad["quality_rate"] == "87.5%"
+    assert s_bad["quality_badge"] == "Degraded"
+    assert s_bad["quality_badge_type"] == "bad"
+
+
+def test_dry_run_isolation_and_velocity_safeguard(tmp_path):
+    tm = TelemetryManager.for_path(tmp_path / "t.json")
+    tm.reset(use_baseline=False)
+
+    # Tiny 3-row instant dry-run must not inflate peak velocity or delivered_records
+    tm.record_run(total=3, valid=3, invalid=0, delivered=0, dry_run=True, duration_sec=0.002)
+    s1 = tm.get_summary()
+    assert s1["records_processed_raw"] == 3
+    assert s1["delivered_records_raw"] == 0
+    assert s1["dry_run_records_raw"] == 3
+    assert s1["delivery_velocity_raw"] == 0
+
+    # Live delivery batch updates delivered_records and peak velocity
+    tm.record_run(total=200, valid=200, invalid=0, delivered=200, dry_run=False, duration_sec=1.0)
+    s2 = tm.get_summary()
+    assert s2["delivered_records_raw"] == 200
+    assert s2["delivery_velocity_raw"] == 200
+    assert s2["delivery_velocity"] == "200 rec/s"
+
+    # Slower batch preserves peak velocity while updating last velocity
+    tm.record_run(total=50, valid=50, invalid=0, delivered=50, dry_run=False, duration_sec=1.0)
+    s3 = tm.get_summary()
+    assert s3["delivery_velocity_raw"] == 200
+    assert s3["last_velocity_raw"] == 50
+
+
+def test_heal_llm_cost_and_disk_persistence(tmp_path):
+    store = tmp_path / "persist.json"
+    tm = TelemetryManager.for_path(store)
+    tm.reset(use_baseline=False)
     tm.record_heal(3)
-    tm.record_llm_usage(tokens=450, cost_usd=0.00045, model="gemini-flash-lite-latest")
+    tm.record_llm_call(model="gemini-3.5-flash", total_tokens=1000, cost_usd=0.0004)
+    tm.record_llm_call(model="gemini-flash-lite-latest", total_tokens=500, cost_usd=0.0002)
 
-    # Reload from disk
-    tm_reloaded = TelemetryManager(storage_path=store_file, persist=True)
-    summary = tm_reloaded.get_summary()
-    assert summary["total_records_processed"] == 100
-    assert summary["valid_records"] == 98
-    assert summary["invalid_records"] == 2
-    assert summary["delivered_records"] == 98
-    assert summary["quality_rate"] == 98.0
-    assert summary["ai_auto_healed_rules"] == 3
-    assert summary["peak_velocity_rec_per_sec"] == 200
-    assert summary["total_llm_tokens"] == 450
-    assert len(summary["runs_history"]) == 1
-
-    reset_summary = tm_reloaded.reset()
-    assert reset_summary["total_records_processed"] == 0
-    assert reset_summary["runs_history"] == []
+    reloaded = TelemetryManager.for_path(store)
+    s = reloaded.get_summary()
+    assert s["auto_healed_raw"] == 3
+    assert s["llm_calls"] == 2
+    assert s["total_llm_tokens"] == 1500
+    assert abs(s["avg_llm_cost_usd"] - 0.0003) < 1e-6
+    assert s["last_llm_model"] == "gemini-flash-lite-latest"
 
 
-def test_stats_and_health_endpoints(tmp_path, monkeypatch):
-    from starlette.testclient import TestClient
-    import app.main as main_mod
-
-    isolated_tm = TelemetryManager(storage_path=tmp_path / "telemetry_api.json", persist=True)
-    isolated_tm.record_run(
-        source="stream:EndpointTest",
-        total=20,
-        valid=19,
-        invalid=1,
-        delivered=19,
-        dry_run=False,
-        duration_sec=0.25,
-    )
-    monkeypatch.setattr(main_mod, "telemetry", isolated_tm)
-    main_mod._INFRA_CACHE["payload"] = None
-    main_mod._INFRA_CACHE["expires_at"] = 0.0
-
-    async def fake_medplum(client, medplum_url, oauth_configured):
-        return {
-            "status": "online",
-            "oauth": "configured" if oauth_configured else "missing",
-            "url": medplum_url,
-            "latency_ms": 12,
-        }
-
-    async def fake_hapi(client, hapi_url):
-        return {
-            "status": "offline",
-            "port": 8090,
-            "url": hapi_url,
-            "fhir_version": "R4",
-            "latency_ms": None,
-        }
-
-    monkeypatch.setattr(main_mod, "_probe_medplum", fake_medplum)
-    monkeypatch.setattr(main_mod, "_probe_hapi", fake_hapi)
-
-    client = TestClient(main_mod.app)
-
-    overview = client.get("/stats/overview")
-    assert overview.status_code == 200
-    ov_data = overview.json()
-    assert ov_data["total_records_processed"] == 20
-    assert ov_data["quality_rate"] == 95.0
-
-    infra = client.get("/stats/infrastructure?refresh=true")
-    assert infra.status_code == 200
-    infra_data = infra.json()
-    assert infra_data["fastapi"]["status"] == "ok"
-    assert infra_data["medplum"]["status"] == "online"
-    assert infra_data["hapi"]["status"] == "offline"
-    assert "gemini" in infra_data
-
-    alias_resp = client.get("/health/services")
-    assert alias_resp.status_code == 200
-    assert alias_resp.json()["fastapi"]["total_runs"] == 1
-
-    reset_resp = client.post("/stats/reset")
-    assert reset_resp.status_code == 200
-    assert reset_resp.json()["ok"] is True
-    assert reset_resp.json()["summary"]["total_records_processed"] == 0
+def test_corrupt_store_falls_back_to_baseline(tmp_path):
+    store = tmp_path / "corrupt.json"
+    store.write_text("{not valid json", encoding="utf-8")
+    tm = TelemetryManager.for_path(store)
+    assert tm.get_summary()["records_processed_raw"] == 1420

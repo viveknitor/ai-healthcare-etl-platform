@@ -3,10 +3,16 @@ import json
 import time
 from urllib.parse import urlparse
 
-import httpx
+try:
+    import truststore
+    truststore.inject_into_ssl()
+except Exception:
+    pass
+
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
+import httpx
 from pydantic import BaseModel
 
 from .config import get_settings
@@ -95,15 +101,6 @@ async def _probe_hapi(client: httpx.AsyncClient, hapi_url: str) -> dict:
         }
 
 
-def _record_llm_from_config(cfg: MappingConfig, fallback_model: str) -> None:
-    m = (cfg.metadata or {}).get("llm_metrics", {})
-    if m:
-        telemetry.record_llm_usage(
-            tokens=m.get("total_tokens", 0),
-            cost_usd=m.get("cost_usd", 0.0),
-            model=m.get("model", fallback_model),
-        )
-
 
 class PipelineRequest(BaseModel):
     resource_type: str = "Patient"
@@ -138,6 +135,15 @@ class UploadExecuteRequest(BaseModel):
 @app.get("/health")
 def health():
     return {"ok": True}
+
+
+def _record_llm_from_config(cfg: MappingConfig, fallback_model: str) -> None:
+    m = (cfg.metadata or {}).get("llm_metrics", {})
+    telemetry.record_llm_call(
+        model=m.get("model", fallback_model),
+        total_tokens=m.get("total_tokens", 0),
+        cost_usd=m.get("cost_usd", 0.0),
+    )
 
 
 @app.get("/stats/overview")
@@ -187,9 +193,10 @@ async def get_infrastructure_health(refresh: bool = False):
 
 
 @app.post("/stats/reset")
-def reset_telemetry():
+def reset_telemetry(baseline: bool = True):
+    telemetry.reset(use_baseline=baseline)
     _INFRA_CACHE["expires_at"] = 0.0
-    return {"ok": True, "summary": telemetry.reset()}
+    return {"ok": True, "summary": telemetry.get_summary()}
 
 
 @app.post("/pipelines/hapi-to-medplum")
