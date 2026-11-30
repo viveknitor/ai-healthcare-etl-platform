@@ -8,7 +8,7 @@ from dataclasses import asdict
 
 from .connectors.medplum import MedplumClient
 from .logging_setup import get_logger
-from .mapping.engine import apply_mapping
+from .mapping.engine import apply_mapping, sanitize_uri_segment
 from .mapping.models import MappingConfig
 from .pipeline import RecordResult, extract_clinical_summary, generate_dynamic_reconciliation
 from .telemetry import telemetry
@@ -298,7 +298,7 @@ def ingest_uploaded_records(
     """Transforms and ingests rows into FHIR resources via an approved mapping,
     delivering directly to Medplum with dynamic reconciliation tracking and adaptive pacing."""
     t_start = time.perf_counter()
-    system = f"urn:source:{dataset_name.lower().replace(' ', '-')}"
+    system = f"urn:source:{sanitize_uri_segment(dataset_name.lower())}"
     results: list[RecordResult] = []
     should_pace = (not dry_run) and (medplum is not None) and (len(rows) > 200) and (pacing_delay_ms > 0)
 
@@ -339,7 +339,7 @@ def stream_uploaded_records(
 ):
     """Yields progress events row-by-row via Server-Sent Events (SSE) with adaptive micro-pacing for large batches."""
     t_start = time.perf_counter()
-    system = f"urn:source:{dataset_name.lower().replace(' ', '-')}"
+    system = f"urn:source:{sanitize_uri_segment(dataset_name.lower())}"
     counts = {"delivered": 0, "dry_run": 0, "invalid": 0, "failed": 0, "created": 0, "updated": 0}
     should_pace = (not dry_run) and (medplum is not None) and (len(rows) > 200) and (pacing_delay_ms > 0)
     processed = 0

@@ -101,6 +101,7 @@ async def _probe_hapi(client: httpx.AsyncClient, hapi_url: str) -> dict:
         }
 
 
+
 class PipelineRequest(BaseModel):
     resource_type: str = "Patient"
     count: int = 10
@@ -151,6 +152,7 @@ def get_dashboard_overview():
 
 
 @app.get("/stats/infrastructure")
+@app.get("/health/services")
 async def get_infrastructure_health(refresh: bool = False):
     now = time.monotonic()
     if not refresh and _INFRA_CACHE["payload"] and now < _INFRA_CACHE["expires_at"]:

@@ -84,6 +84,7 @@ _COMMON_DATE_FORMATS = [
     "%Y-%m-%dT%H:%M:%SZ",
     "%Y-%m-%dT%H:%M:%S",
     "%Y-%m-%d",
+    "%y-%m-%d",
     "%m/%d/%Y %H:%M:%S",
     "%m/%d/%Y",
     "%d/%m/%Y",
@@ -93,6 +94,7 @@ _COMMON_DATE_FORMATS = [
     "%b %d, %Y",
     "%B %d, %Y",
     "%d-%b-%Y",
+    "%d-%b-%y",
     "%d %b %Y",
 ]
 
@@ -151,6 +153,12 @@ def normalize_fhir_datetime(v: Any, target_path: str = "") -> str:
                 clean_date = f"{date_part[:4]}-{date_part[4:6]}-{date_part[6:8]}"
             else:
                 clean_date = date_part
+                for fmt in _COMMON_DATE_FORMATS:
+                    try:
+                        clean_date = datetime.strptime(date_part, fmt).strftime("%Y-%m-%d")
+                        break
+                    except ValueError:
+                        continue
 
     if is_date_only or not m_time:
         return clean_date
@@ -459,6 +467,12 @@ _IDENTIFIER_SYSTEM_MAP = {
 }
 
 
+def sanitize_uri_segment(raw: str) -> str:
+    """Convert arbitrary column or dataset names into RFC 3986 / FHIR R4 safe URI segments."""
+    cleaned = re.sub(r"[^A-Za-z0-9._~-]+", "-", str(raw or "").strip())
+    return cleaned.strip("-") or "field"
+
+
 def apply_mapping(cfg: MappingConfig, payload: dict, require_approved: bool = True) -> tuple[dict, list[str]]:
     """Deterministic and dynamic mapping executor.
     Applies constants, dynamic transform resolution, target-aware type coercion,
@@ -497,7 +511,7 @@ def apply_mapping(cfg: MappingConfig, payload: dict, require_approved: bool = Tr
             if m:
                 url_path = f"{m.group(1)}.url"
                 if get_path(out, url_path) in (MISSING, None, ""):
-                    set_path(out, url_path, f"urn:source:extension:{rule.source}")
+                    set_path(out, url_path, f"urn:source:extension:{sanitize_uri_segment(rule.source)}")
 
             # Auto-inject standard system URI and human-readable label for identifiers
             m_id = re.match(r"^identifier\[(\d+)\]\.value$", rule.target)
@@ -508,7 +522,7 @@ def apply_mapping(cfg: MappingConfig, payload: dict, require_approved: bool = Tr
                 if get_path(out, sys_path) in (MISSING, None, ""):
                     uri, label = _IDENTIFIER_SYSTEM_MAP.get(
                         rule.source.lower(),
-                        (f"http://hospital.smarthealth.org/{rule.source.lower()}", rule.source.upper())
+                        (f"http://hospital.smarthealth.org/{sanitize_uri_segment(rule.source.lower())}", rule.source.upper())
                     )
                     set_path(out, sys_path, uri)
                     set_path(out, type_path, label)
@@ -607,8 +621,15 @@ def _sanitize_extensions(node: Any, default_prefix: str = "urn:source:extension"
 
                     has_val = any(k.startswith("value") or k == "extension" for k in ext.keys())
                     if has_val:
-                        if not ext.get("url"):
+                        raw_url = str(ext.get("url") or "").strip()
+                        if not raw_url:
                             ext["url"] = f"{default_prefix}:field-{idx + 1}"
+                        elif re.search(r"\s", raw_url) or not re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:\S+$", raw_url):
+                            if raw_url.startswith(f"{default_prefix}:"):
+                                suffix = raw_url[len(default_prefix) + 1 :]
+                                ext["url"] = f"{default_prefix}:{sanitize_uri_segment(suffix)}"
+                            else:
+                                ext["url"] = f"{default_prefix}:{sanitize_uri_segment(raw_url)}"
                         cleaned.append(_sanitize_extensions(ext, default_prefix))
             if cleaned:
                 node["extension"] = cleaned
