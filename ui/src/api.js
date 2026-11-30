@@ -53,6 +53,8 @@ export const api = {
   getOverviewStats: (opts) => call("/stats/overview", undefined, { timeoutMs: 8000, ...opts }),
   resetOverviewStats: (baseline = true, opts) =>
     call(`/stats/reset?baseline=${baseline}`, {}, { timeoutMs: 8000, ...opts }),
+  recordHeal: (count = 1, opts) =>
+    call(`/stats/heal?count=${count}`, {}, { timeoutMs: 5000, ...opts }),
 
   runPipeline: (count, dry_run, offset = 0, resource_type = "Patient", opts) =>
     call("/pipelines/hapi-to-medplum", { count, dry_run, offset, resource_type }, { timeoutMs: 120000, ...opts }),

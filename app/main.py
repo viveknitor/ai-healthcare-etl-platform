@@ -199,6 +199,14 @@ def reset_telemetry(baseline: bool = True):
     return {"ok": True, "summary": telemetry.get_summary()}
 
 
+@app.post("/stats/heal")
+def record_heal_telemetry(count: int = 1):
+    if count > 0:
+        telemetry.record_heal(count)
+    _INFRA_CACHE["expires_at"] = 0.0
+    return {"ok": True, "summary": telemetry.get_summary()}
+
+
 @app.post("/pipelines/hapi-to-medplum")
 def hapi_to_medplum(req: PipelineRequest):
     s = get_settings()

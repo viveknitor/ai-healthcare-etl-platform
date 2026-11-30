@@ -14,7 +14,7 @@
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     font-family: var(--font-sans);
-    font-size: 0.875rem;
+    font-size: 1rem;
     line-height: 1.55;
     overscroll-behavior: none;
     -webkit-font-smoothing: antialiased;
@@ -23,6 +23,7 @@
 
   h1, h2, h3, h4 {
     text-wrap: balance;
+    letter-spacing: -0.015em;
     color: var(--text-primary);
   }
 

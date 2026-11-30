@@ -31,6 +31,10 @@ def test_stats_overview_and_reset_endpoints():
     assert reset_base.status_code == 200
     assert reset_base.json()["summary"]["records_processed_raw"] == 1420
 
+    heal_resp = client.post("/stats/heal?count=2")
+    assert heal_resp.status_code == 200
+    assert heal_resp.json()["summary"]["auto_healed_raw"] == 16
+
 
 def test_stats_infrastructure_probes_live_urls(monkeypatch):
     def mock_handler(req: httpx.Request):

@@ -688,10 +688,14 @@ export function useUploadIngestion() {
       }));
 
       if (isNowValid) {
+        const wasInvalid = (editingRow.errors || []).length > 0;
         setEditingRow(null);
         toast.success(`Record ${editingRow.sourceId} remediated and validated`);
         if ((newCounts.invalid || 0) === 0 && (newCounts.dry_run || 0) > 0) {
           setIsValidated(true);
+        }
+        if (wasInvalid) {
+          api.recordHeal(1).then(() => refreshHealthAndStats()).catch(() => {});
         }
       } else {
         setEditingError(allErrors.join("; "));
@@ -754,6 +758,9 @@ export function useUploadIngestion() {
 
       if ((newCounts.invalid || 0) === 0 && (newCounts.dry_run || 0) > 0) {
         setIsValidated(true);
+      }
+      if (fixedCount > 0) {
+        api.recordHeal(fixedCount).then(() => refreshHealthAndStats()).catch(() => {});
       }
       toast.success(`Fixed and validated ${fixedCount} of ${group.fixes.length} record(s)`);
     } catch (e) {
