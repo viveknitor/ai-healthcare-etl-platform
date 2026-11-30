@@ -101,41 +101,86 @@ export default function InspectRecordModal({
       },
     ];
 
+    const isEmptyVal = (v) =>
+      v === undefined ||
+      v === null ||
+      (typeof v === "string" && ["", "null", "n/a", "na", "none"].includes(v.trim().toLowerCase()));
+
+    // Pre-compute compacted array indices for non-extension arrays (e.g. contact[1] -> contact[0])
+    const arrAll = {};
+    const arrPop = {};
+    rules.forEach((rule) => {
+      const m = rule.target?.match(/^([A-Za-z0-9_]+)\[(\d+)\]/);
+      if (m && m[1] !== "extension") {
+        const arrName = m[1];
+        const origIdx = parseInt(m[2], 10);
+        if (!arrAll[arrName]) arrAll[arrName] = new Set();
+        if (!arrPop[arrName]) arrPop[arrName] = new Set();
+        arrAll[arrName].add(origIdx);
+        if (!isEmptyVal(src[rule.source])) arrPop[arrName].add(origIdx);
+      }
+    });
+    const compactedIndexMap = {};
+    Object.entries(arrAll).forEach(([arrName, idxSet]) => {
+      let nextIdx = 0;
+      Array.from(idxSet)
+        .sort((a, b) => a - b)
+        .forEach((origIdx) => {
+          compactedIndexMap[`${arrName}[${origIdx}]`] = arrPop[arrName].has(origIdx)
+            ? nextIdx++
+            : null;
+        });
+    });
+
     const mappedSources = new Set();
     rules.forEach((rule) => {
       mappedSources.add(rule.source);
       const srcVal = src[rule.source];
       let tgtVal = undefined;
 
-      if (rule.target) {
-        const parts = rule.target.split(".");
-        let cur = tgt;
-        for (const p of parts) {
-          if (!cur) break;
-          const arrayMatch = p.match(/^([^\[]+)\[(\d+)\]$/);
-          if (arrayMatch) {
-            cur = cur[arrayMatch[1]]?.[parseInt(arrayMatch[2], 10)];
-          } else {
-            cur = cur[p];
+      if (rule.target?.includes("extension")) {
+        if (!isEmptyVal(srcVal)) {
+          const safeSeg =
+            String(rule.source || "")
+              .trim()
+              .replace(/[^A-Za-z0-9._~-]+/g, "-")
+              .replace(/^-+|-+$/g, "") || "field";
+          const extUrls = new Set([
+            `urn:source:extension:${safeSeg}`,
+            `urn:source:extension:${rule.source}`,
+          ]);
+          const found = (tgt.extension || []).find((e) => extUrls.has(e?.url));
+          if (found) {
+            const valKey = Object.keys(found).find((k) => k.startsWith("value"));
+            if (valKey) tgtVal = found[valKey];
           }
         }
-        tgtVal = cur;
-      }
+      } else if (rule.target) {
+        let resolvedTarget = rule.target;
+        const arrHead = rule.target.match(/^([A-Za-z0-9_]+\[\d+\])/);
+        if (arrHead && Object.prototype.hasOwnProperty.call(compactedIndexMap, arrHead[1])) {
+          const compIdx = compactedIndexMap[arrHead[1]];
+          if (compIdx === null) {
+            resolvedTarget = null;
+          } else {
+            const arrName = arrHead[1].split("[")[0];
+            resolvedTarget = `${arrName}[${compIdx}]${rule.target.slice(arrHead[1].length)}`;
+          }
+        }
 
-      if (tgtVal === undefined && rule.target?.includes("extension")) {
-        const safeSeg =
-          String(rule.source || "")
-            .trim()
-            .replace(/[^A-Za-z0-9._~-]+/g, "-")
-            .replace(/^-+|-+$/g, "") || "field";
-        const extUrls = new Set([
-          `urn:source:extension:${safeSeg}`,
-          `urn:source:extension:${rule.source}`,
-        ]);
-        const found = (tgt.extension || []).find((e) => extUrls.has(e?.url));
-        if (found) {
-          const valKey = Object.keys(found).find((k) => k.startsWith("value"));
-          if (valKey) tgtVal = found[valKey];
+        if (resolvedTarget) {
+          const parts = resolvedTarget.split(".");
+          let cur = tgt;
+          for (const p of parts) {
+            if (!cur) break;
+            const arrayMatch = p.match(/^([^\[]+)\[(\d+)\]$/);
+            if (arrayMatch) {
+              cur = cur[arrayMatch[1]]?.[parseInt(arrayMatch[2], 10)];
+            } else {
+              cur = cur[p];
+            }
+          }
+          tgtVal = cur;
         }
       }
 

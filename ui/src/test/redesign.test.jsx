@@ -335,4 +335,50 @@ describe("Redesigned UI components", () => {
     fireEvent.click(screen.getByRole("button", { name: /Done/i }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it("EditRecordModal parses multi-line Pydantic errors immediately and suggests clamped date 2025-02-28 for 2025-02-30", () => {
+    const onSave = vi.fn();
+    render(
+      <EditRecordModal
+        editingRow={{
+          sourceId: "MEM000000000012",
+          data: { memid: "MEM000000000012", dob: "2025-02-30" },
+          errors: [
+            "1 validation error for Patient",
+            "birthDate",
+            "  Value error, Invalid date [type=value_error, input_value='2025-02-30', input_type=str]",
+          ],
+        }}
+        editingError=""
+        headers={["memid", "dob"]}
+        onClose={() => {}}
+        onSave={onSave}
+      />
+    );
+
+    expect(screen.getByText(/Date of Birth Format Violation/i)).toBeInTheDocument();
+    const fixBtn = screen.getByRole("button", { name: /Apply Fix: 2025-02-28/i });
+    fireEvent.click(fixBtn);
+    expect(screen.getByDisplayValue("2025-02-28")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Applied: 2025-02-28/i })).toBeDisabled();
+  });
+
+  it("groupFixableQuarantineIssues groups 10 same-type date errors for 1-click Mass Fix", () => {
+    const results = Array.from({ length: 10 }, (_, idx) => ({
+      source_id: `MEM-${idx + 1}`,
+      status: "invalid",
+      source_record: { memid: `MEM-${idx + 1}`, dob: "2025-02-30" },
+      errors: [
+        "1 validation error for Patient",
+        "birthDate",
+        "  Value error, Invalid date [type=value_error, input_value='2025-02-30', input_type=str]",
+      ],
+    }));
+
+    const groups = groupFixableQuarantineIssues(results);
+    expect(groups).toHaveLength(1);
+    expect(groups[0].category).toBe("date_format");
+    expect(groups[0].count).toBe(10);
+    expect(groups[0].fixes[0].suggestedFix).toBe("2025-02-28");
+  });
 });

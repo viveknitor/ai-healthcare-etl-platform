@@ -6,7 +6,7 @@ from dataclasses import asdict, dataclass, field
 from .connectors.hapi import HapiClient
 from .connectors.medplum import MedplumClient
 from .logging_setup import get_logger
-from .mapping.engine import MISSING, get_path, sanitize_uri_segment
+from .mapping.engine import MISSING, get_path, is_empty_or_sentinel_null, sanitize_uri_segment
 from .telemetry import telemetry
 from .validation import validate_fhir
 
@@ -244,11 +244,42 @@ def generate_dynamic_reconciliation(source_res: dict | None, target_res: dict | 
             "target_display": rt,
         })
 
-        def _extract_target_val(target: dict, rule_target: str, rule_source: str) -> Any:
-            val = get_path(target, rule_target)
-            if val is not MISSING and val is not None:
-                return val
-            if "extension" in rule_target and "extension" in target:
+        # Pre-compute compacted array indices for non-extension arrays (e.g. contact[1] -> contact[0] when contact[0] is empty)
+        _arr_populated: dict[str, set[int]] = {}
+        _arr_all_indices: dict[str, set[int]] = {}
+        _ARRAY_RE = re.compile(r"^([A-Za-z0-9_]+)\[(\d+)\]")
+
+        for rule in mapping.rules:
+            m_arr = _ARRAY_RE.match(rule.target)
+            if m_arr and m_arr.group(1) != "extension":
+                arr_name, idx = m_arr.group(1), int(m_arr.group(2))
+                _arr_all_indices.setdefault(arr_name, set()).add(idx)
+                raw_v = get_path(source_res, rule.source)
+                if raw_v is not MISSING and not is_empty_or_sentinel_null(raw_v):
+                    _arr_populated.setdefault(arr_name, set()).add(idx)
+
+        for const_path in (mapping.constants or {}).keys():
+            m_arr = _ARRAY_RE.match(const_path)
+            if m_arr and m_arr.group(1) != "extension":
+                arr_name, idx = m_arr.group(1), int(m_arr.group(2))
+                _arr_all_indices.setdefault(arr_name, set()).add(idx)
+                _arr_populated.setdefault(arr_name, set()).add(idx)
+
+        _compacted_index_map: dict[tuple[str, int], int | None] = {}
+        for arr_name, indices in _arr_all_indices.items():
+            pop_set = _arr_populated.get(arr_name, set())
+            next_idx = 0
+            for orig_idx in sorted(indices):
+                if orig_idx in pop_set:
+                    _compacted_index_map[(arr_name, orig_idx)] = next_idx
+                    next_idx += 1
+                else:
+                    _compacted_index_map[(arr_name, orig_idx)] = None
+
+        def _extract_target_val(target: dict, rule_target: str, rule_source: str, src_val: Any = None) -> Any:
+            if "extension" in rule_target:
+                if src_val is None or is_empty_or_sentinel_null(src_val):
+                    return None
                 candidate_urls = {
                     f"urn:source:extension:{sanitize_uri_segment(rule_source)}",
                     f"urn:source:extension:{rule_source}",
@@ -258,13 +289,28 @@ def generate_dynamic_reconciliation(source_res: dict | None, target_res: dict | 
                         for k, v in ext.items():
                             if k.startswith("value"):
                                 return v
+                return None
+
+            m_arr = _ARRAY_RE.match(rule_target)
+            resolved_target = rule_target
+            if m_arr:
+                arr_name, orig_idx = m_arr.group(1), int(m_arr.group(2))
+                if (arr_name, orig_idx) in _compacted_index_map:
+                    comp_idx = _compacted_index_map[(arr_name, orig_idx)]
+                    if comp_idx is None:
+                        return None
+                    resolved_target = f"{arr_name}[{comp_idx}]{rule_target[m_arr.end():]}"
+
+            val = get_path(target, resolved_target)
+            if val is not MISSING and val is not None:
+                return val
             return None
 
         mapped_sources = set()
         for rule in mapping.rules:
             mapped_sources.add(rule.source)
             src_val = source_res.get(rule.source)
-            tgt_val = _extract_target_val(target_res, rule.target, rule.source)
+            tgt_val = _extract_target_val(target_res, rule.target, rule.source, src_val)
 
             src_disp = format_dynamic_value(src_val)
             tgt_disp = format_dynamic_value(tgt_val)

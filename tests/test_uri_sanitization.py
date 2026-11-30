@@ -84,3 +84,37 @@ def test_upload_pipeline_reconciliation_preserves_sanitized_extensions():
     recon_row = next(r for r in rec["reconciliation_table"] if r["field"] == "Primary Metric / Code")
     assert recon_row["status"] == "preserved"
     assert recon_row["target_display"] == "male"
+
+
+def test_reconciliation_tracks_compacted_contact_and_extension_indices_dynamically():
+    cfg = MappingConfig(
+        name="compacted_arrays",
+        target_resource="Patient",
+        status="approved",
+        rules=[
+            {"source": "memid", "target": "identifier[0].value"},
+            {"source": "guardian", "target": "contact[0].name.text"},
+            {"source": "headofhouse", "target": "contact[1].name.text"},
+            {"source": "deathdate", "target": "extension[5].valueString"},
+            {"source": "marital", "target": "extension[6].valueString"},
+        ],
+    )
+    row = {
+        "memid": "MEM000000000012",
+        "guardian": "",
+        "headofhouse": "MEM000000000004",
+        "deathdate": "",
+        "marital": "W",
+    }
+    out = ingest_uploaded_records(None, [row], cfg, dataset_name="member_test", dry_run=True)
+    recon = {r["field"]: r for r in out["results"][0]["reconciliation_table"]}
+
+    assert recon["guardian"]["status"] == "empty"
+    assert recon["guardian"]["target_display"] == "—"
+    assert recon["headofhouse"]["status"] == "preserved"
+    assert recon["headofhouse"]["target_display"] == "MEM000000000004"
+
+    assert recon["deathdate"]["status"] == "empty"
+    assert recon["deathdate"]["target_display"] == "—"
+    assert recon["marital"]["status"] == "preserved"
+    assert recon["marital"]["target_display"] == "W"
