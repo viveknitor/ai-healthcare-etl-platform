@@ -381,4 +381,44 @@ describe("Redesigned UI components", () => {
     expect(groups[0].count).toBe(10);
     expect(groups[0].fixes[0].suggestedFix).toBe("2025-02-28");
   });
+
+  it("DropZone resets input value after selection so same-file re-uploads trigger onFileSelected", () => {
+    const onFileSelected = vi.fn();
+    const { container } = render(<DropZone onFileSelected={onFileSelected} />);
+    const input = container.querySelector('input[type="file"]');
+    const file = new File(["memid,dob\nM1,1985-06-15\n"], "test.csv", { type: "text/csv" });
+    fireEvent.change(input, { target: { files: [file] } });
+    expect(onFileSelected).toHaveBeenCalledWith(file);
+    expect(input.value).toBe("");
+  });
+
+  it("Step1SourceIntake Preview displays up to 10 rows with # index", () => {
+    const rows = Array.from({ length: 12 }, (_, i) => ({ memid: `M${i + 1}`, dob: "1985-06-15" }));
+    render(
+      <Step1SourceIntake
+        fileData={{
+          filename: "twelve.csv",
+          total_rows: 12,
+          headers: ["memid", "dob"],
+          sample_rows: rows.slice(0, 5),
+          all_rows: rows,
+        }}
+        datasetName="twelve"
+        setDatasetName={() => {}}
+        targetResource="Patient"
+        setTargetResource={() => {}}
+        selectedColumns={["memid", "dob"]}
+        setSelectedColumns={() => {}}
+        onFileUpload={() => {}}
+        onLoadSample={() => {}}
+        onProceed={() => {}}
+        busy={null}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Preview \(10 rows\)/i }));
+    expect(screen.getByText("M1")).toBeInTheDocument();
+    expect(screen.getByText("M10")).toBeInTheDocument();
+    expect(screen.queryByText("M11")).not.toBeInTheDocument();
+  });
 });

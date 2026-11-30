@@ -250,6 +250,9 @@ export function useUploadIngestion() {
     setIsValidated(false);
     setIsDelivered(false);
     setHealedChanges([]);
+    setStreamProgress(null);
+    setDeliveryCompleteSummary(null);
+    setCurrentStep(1);
     try {
       const res = await api.uploadFile(file);
       setFileData(res);
@@ -276,6 +279,9 @@ export function useUploadIngestion() {
     setIsValidated(false);
     setIsDelivered(false);
     setHealedChanges([]);
+    setStreamProgress(null);
+    setDeliveryCompleteSummary(null);
+    setCurrentStep(1);
     try {
       const headers = Object.keys(SAMPLE_PLANDATA_ROWS[0]);
       const syntheticFileData = {
