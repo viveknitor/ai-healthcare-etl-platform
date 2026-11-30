@@ -285,6 +285,7 @@ export default function Step4ReconciliationHub({
                   ...(scenarioCounts.created > 0 ? [{ id: "created", label: `✨ Created (${scenarioCounts.created})` }] : []),
                   ...(scenarioCounts.updated > 0 ? [{ id: "updated", label: `🔄 Updated (${scenarioCounts.updated})` }] : []),
                   ...(scenarioCounts.validated > 0 ? [{ id: "validated", label: `🛡️ Validated (${scenarioCounts.validated})` }] : []),
+                  ...(scenarioCounts.fixed > 0 ? [{ id: "fixed", label: `🔧 Fixed (${scenarioCounts.fixed})` }] : []),
                   ...(scenarioCounts.invalid > 0 ? [{ id: "invalid", label: `⚠️ Quarantined (${scenarioCounts.invalid})` }] : []),
                   ...(scenarioCounts.failed > 0 ? [{ id: "failed", label: `❌ Failed (${scenarioCounts.failed})` }] : []),
                 ].map((st) => (
@@ -399,8 +400,8 @@ export default function Step4ReconciliationHub({
                             </div>
                           </div>
                         ) : r.status === "dry_run" ? (
-                          <span className="sub-meta" style={{ fontStyle: "italic", color: "var(--ok)" }}>
-                            ✓ Validated (Ready to commit)
+                          <span className="sub-meta" style={{ fontStyle: "italic", color: r.remediated ? "#34d399" : "var(--ok)" }}>
+                            {r.remediated ? "✓ Fixed & Validated (Ready to commit)" : "✓ Validated (Ready to commit)"}
                           </span>
                         ) : (
                           "—"
@@ -412,7 +413,16 @@ export default function Step4ReconciliationHub({
                             {deliveryAction === "created" ? "✨ created" : "🔄 updated"}
                           </span>
                         ) : r.status === "dry_run" ? (
-                          <span className="chip brand">🛡️ validated</span>
+                          r.remediated ? (
+                            <span
+                              className="chip ok"
+                              style={{ background: "rgba(16, 185, 129, 0.18)", border: "1px solid rgba(16, 185, 129, 0.5)", color: "#34d399" }}
+                            >
+                              🔧 fixed
+                            </span>
+                          ) : (
+                            <span className="chip brand">🛡️ validated</span>
+                          )
                         ) : isInvalid ? (
                           <span className="chip bad" style={{ background: "rgba(239, 68, 68, 0.2)", border: "1px solid #ef4444" }}>
                             ⚠️ quarantined
@@ -441,7 +451,7 @@ export default function Step4ReconciliationHub({
                           </button>
                           <button
                             className="danger sm"
-                            onClick={() => onDeleteRecord(i)}
+                            onClick={() => onDeleteRecord(i, r)}
                             title="Exclude from Batch"
                             style={{ padding: "3px 7px" }}
                           >

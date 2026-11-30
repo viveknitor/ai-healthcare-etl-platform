@@ -17,50 +17,245 @@ from .validation import validate_fhir
 log = get_logger("upload_pipeline")
 
 
+def _col_letter_to_index(col_letters: str) -> int:
+    """Convert Excel column letter(s) to 0-based integer index.
+    'A'->0, 'B'->1, 'Z'->25, 'AA'->26, 'AB'->27, etc.
+    """
+    result = 0
+    for ch in col_letters.upper():
+        result = result * 26 + (ord(ch) - ord("A") + 1)
+    return result - 1
+
+
+def _excel_serial_to_iso(serial_str: str) -> str:
+    """Convert an Excel date serial number to an ISO 8601 date string (YYYY-MM-DD).
+
+    Excel counts days since Dec 30, 1899 (adjusted for its erroneous
+    treatment of 1900 as a leap year).  Fractional parts represent time
+    within the day, which we discard to return a plain date.
+    """
+    try:
+        from datetime import date as _date, timedelta as _td
+        serial = float(serial_str)
+        if serial < 1:
+            return serial_str  # time-fraction only or invalid
+        base = _date(1899, 12, 30)
+        return (base + _td(days=int(serial))).strftime("%Y-%m-%d")
+    except Exception:
+        return serial_str
+
+
 def _parse_xlsx_bytes(data: bytes) -> list[dict]:
-    """Parse a Microsoft Excel (.xlsx) workbook directly using pure standard library zipfile/XML."""
+    """Parse a Microsoft Excel (.xlsx) workbook using pure stdlib zipfile/XML.
+
+    Fixes over the original implementation
+    ───────────────────────────────────────
+    1. **inlineStr support** – many Excel exporters (LibreOffice, openpyxl
+       without optimisation, pandas xlsxwriter) write text cells as
+       ``t="inlineStr"`` with the value inside ``<is><t>…</t></is>`` instead
+       of a shared-strings lookup.  The original parser read ``<v>`` only, so
+       every inlineStr cell produced an empty string.
+
+    2. **Sparse-row / column-reference alignment** – Excel omits empty cells
+       entirely from the XML, using the ``r`` attribute (e.g. ``r="E2"``) to
+       anchor non-empty cells to their real column position.  The original
+       parser appended values positionally, so a gap at column C would shift
+       all subsequent values left by one slot.  We now convert the column
+       letter to a 0-based index and build a ``{col_index: value}`` dict per
+       row, then rehydrate into a full list respecting the gaps.
+
+    3. **Date-serial conversion** – numeric cells whose style is a recognised
+       date/datetime format (built-in IDs 14-17, 22, 27-36, 45-47, 50-58 and
+       any custom ``numFmt`` containing y/m/d/h) are converted from Excel
+       floating-point serial numbers (e.g. ``45899.455``) to ISO-8601 strings
+       (``2025-08-14``) so they appear as human-readable dates in the parsed
+       rows and in the schema manifest.
+    """
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as z:
-            strings = []
-            if "xl/sharedStrings.xml" in z.namelist():
-                s_tree = ET.fromstring(z.read("xl/sharedStrings.xml"))
-                ns = {"ns": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
-                for si in s_tree.findall(".//ns:si", ns):
-                    t = si.find(".//ns:t", ns)
-                    strings.append(t.text if t is not None and t.text else "")
-
-            sheet_xml = z.read("xl/worksheets/sheet1.xml")
-            sheet_tree = ET.fromstring(sheet_xml)
             ns = {"ns": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 
-            rows = []
-            for row in sheet_tree.findall(".//ns:row", ns):
-                row_data = []
-                for c in row.findall("./ns:c", ns):
-                    t_attr = c.get("t")
-                    v_el = c.find("./ns:v", ns)
-                    val = v_el.text if v_el is not None else ""
-                    if t_attr == "s" and val.isdigit():
-                        val = strings[int(val)] if int(val) < len(strings) else val
-                    row_data.append(val)
-                if any(row_data):
-                    rows.append(row_data)
+            # ── 1. Shared strings table (optional) ───────────────────────────
+            strings: list[str] = []
+            if "xl/sharedStrings.xml" in z.namelist():
+                ss_tree = ET.fromstring(z.read("xl/sharedStrings.xml"))
+                for si in ss_tree.findall(".//ns:si", ns):
+                    t_el = si.find(".//ns:t", ns)
+                    strings.append(t_el.text if t_el is not None and t_el.text else "")
 
-            if not rows:
+            # ── 2. Date-style index set from styles.xml ───────────────────────
+            # Built-in Excel date numFmtIds (per ECMA-376 §18.8.30)
+            _BUILTIN_DATE_FMT_IDS: set[int] = (
+                set(range(14, 18)) | {22} | set(range(27, 37)) | set(range(45, 48)) | set(range(50, 59))
+            )
+            date_style_indices: set[int] = set()
+            if "xl/styles.xml" in z.namelist():
+                st_tree = ET.fromstring(z.read("xl/styles.xml"))
+                date_fmt_ids = set(_BUILTIN_DATE_FMT_IDS)
+                # Collect custom numFmts whose formatCode contains date tokens
+                num_fmts_el = st_tree.find(".//ns:numFmts", ns)
+                if num_fmts_el is not None:
+                    for fmt_el in num_fmts_el.findall("ns:numFmt", ns):
+                        fid = int(fmt_el.get("numFmtId", "0"))
+                        code = fmt_el.get("formatCode", "").lower()
+                        # Heuristic: contains y/d/h and no "general"
+                        if any(ch in code for ch in ("y", "d", "h")) and "general" not in code:
+                            date_fmt_ids.add(fid)
+                # Map xf (cell style) index → numFmtId
+                cell_xfs_el = st_tree.find(".//ns:cellXfs", ns)
+                if cell_xfs_el is not None:
+                    for xf_idx, xf_el in enumerate(cell_xfs_el.findall("ns:xf", ns)):
+                        if int(xf_el.get("numFmtId", "0")) in date_fmt_ids:
+                            date_style_indices.add(xf_idx)
+
+            # ── 3. Parse sheet1 rows into {col_index: value} dicts ───────────
+            sheet_tree = ET.fromstring(z.read("xl/worksheets/sheet1.xml"))
+            sparse_rows: list[dict[int, str]] = []
+
+            for row_el in sheet_tree.findall(".//ns:row", ns):
+                row_dict: dict[int, str] = {}
+                for c_el in row_el.findall("./ns:c", ns):
+                    # Determine 0-based column index from the cell reference (e.g. "AB3" → 27)
+                    ref = c_el.get("r", "")
+                    col_letters = "".join(ch for ch in ref if ch.isalpha())
+                    col_idx = _col_letter_to_index(col_letters) if col_letters else len(row_dict)
+
+                    t_attr = c_el.get("t")           # cell type
+                    s_attr = c_el.get("s")           # style index
+                    v_el   = c_el.find("./ns:v", ns)
+
+                    if t_attr == "inlineStr":
+                        # FIX 1: inline string — value lives in <is><t>, not <v>
+                        is_el = c_el.find("./ns:is/ns:t", ns)
+                        val = (is_el.text or "") if is_el is not None else ""
+                    elif t_attr == "s":
+                        # Shared string — <v> holds the index into the strings table
+                        raw = v_el.text if v_el is not None else ""
+                        if raw and raw.isdigit():
+                            idx = int(raw)
+                            val = strings[idx] if idx < len(strings) else raw
+                        else:
+                            val = raw or ""
+                    elif t_attr == "b":
+                        raw = v_el.text if v_el is not None else ""
+                        val = "TRUE" if raw == "1" else ("FALSE" if raw == "0" else raw)
+                    else:
+                        # Numeric (t="n" or no t attribute)
+                        raw = v_el.text if v_el is not None else ""
+                        # FIX 3: convert date serials to ISO strings
+                        style_idx = int(s_attr) if s_attr and s_attr.isdigit() else -1
+                        if raw and style_idx in date_style_indices:
+                            val = _excel_serial_to_iso(raw)
+                        else:
+                            val = raw or ""
+
+                    row_dict[col_idx] = val
+
+                if row_dict:
+                    sparse_rows.append(row_dict)
+
+            if not sparse_rows:
                 return []
-            headers = [str(h).strip() for h in rows[0]]
-            dict_rows = []
-            for r in rows[1:]:
+
+            # FIX 2: reconstruct column order from all seen col indices
+            all_col_indices = sorted({idx for row in sparse_rows for idx in row})
+
+            # First sparse row = header row
+            header_row = sparse_rows[0]
+            headers = [str(header_row.get(idx, "")).strip() for idx in all_col_indices]
+
+            dict_rows: list[dict] = []
+            for sparse in sparse_rows[1:]:
                 row_dict = {}
-                for i, h in enumerate(headers):
-                    if h:
-                        row_dict[h] = r[i].strip() if i < len(r) and isinstance(r[i], str) else (r[i] if i < len(r) else "")
+                for col_idx, header in zip(all_col_indices, headers):
+                    if header:  # skip columns with no header name
+                        raw_val = sparse.get(col_idx, "")
+                        row_dict[header] = raw_val.strip() if isinstance(raw_val, str) else (raw_val or "")
                 if any(row_dict.values()):
                     dict_rows.append(row_dict)
+
             return dict_rows
+
     except Exception as e:
         log.warning(f"Excel parsing fallback: {e}")
         return []
+
+
+def build_schema_manifest(rows: list[dict]) -> dict:
+    """Agent 1 output: pure schema descriptor with zero raw PHI values.
+
+    Produces a dict keyed by column name, each entry describing:
+      - inferred_type: 'date' | 'boolean' | 'integer' | 'decimal' | 'string'
+      - is_primary_key: True if column has high uniqueness entropy
+      - nullable: True if any row has a blank/None value
+
+    This is the ONLY payload passed to Agent 2 (LLM).  Raw record values
+    never enter the prompt, preventing the LLM from confusing data values
+    (e.g. Excel serial dates like 45899) for field/column names.
+    """
+    if not rows:
+        return {}
+
+    import re as _re
+
+    # Patterns for type inference
+    _DATE_RE = _re.compile(
+        r"^\d{4}-\d{2}-\d{2}$"                     # ISO 8601
+        r"|^\d{1,2}[/-]\d{1,2}[/-]\d{2,4}$"        # DD/MM/YYYY or MM-DD-YY
+        r"|^\d{1,2}-[A-Za-z]{3}-\d{2,4}$"           # 15-Jun-1985
+        r"|^\d{4}\d{2}\d{2}$"                        # YYYYMMDD compact
+    )
+    _BOOL_RE = _re.compile(r"^(true|false|yes|no|y|n|1|0|t|f)$", _re.I)
+    _INT_RE  = _re.compile(r"^-?\d+$")
+    _DEC_RE  = _re.compile(r"^-?\d+\.\d+$")
+
+    columns = list(rows[0].keys())
+    manifest: dict = {}
+
+    for col in columns:
+        values = [str(r.get(col, "")).strip() for r in rows]
+        non_empty = [v for v in values if v not in ("", "None", "null", "NULL")]
+        nullable = len(non_empty) < len(values)
+
+        # Type inference by majority vote over non-empty values
+        type_votes: dict[str, int] = {"date": 0, "boolean": 0, "integer": 0, "decimal": 0, "string": 0}
+        for v in non_empty[:50]:  # sample up to 50 rows for inference
+            if _DATE_RE.match(v):
+                type_votes["date"] += 1
+            elif _BOOL_RE.match(v):
+                type_votes["boolean"] += 1
+            elif _INT_RE.match(v):
+                type_votes["integer"] += 1
+            elif _DEC_RE.match(v):
+                type_votes["decimal"] += 1
+            else:
+                type_votes["string"] += 1
+
+        inferred_type = max(type_votes, key=lambda k: type_votes[k]) if non_empty else "string"
+
+        # Primary key detection: uniqueness ratio > 95% and not all same value
+        unique_ratio = len(set(non_empty)) / len(non_empty) if non_empty else 0
+        is_pk_candidate = unique_ratio > 0.95 and inferred_type in ("string", "integer")
+        # Boost PK likelihood for well-known ID column name patterns
+        pk_name_hints = ("id", "memid", "member_id", "entityid", "ssn", "mrn", "patientid", "externalid", "enterpriseid")
+        is_pk = is_pk_candidate and any(hint in col.lower() for hint in pk_name_hints)
+
+        # Collect distinct values for enum columns (<=10 distinct non-empty values)
+        distinct_values: list[str] | None = None
+        if inferred_type in ("string", "boolean") and len(set(non_empty)) <= 10:
+            distinct_values = sorted(set(non_empty))
+
+        entry: dict = {
+            "inferred_type": inferred_type,
+            "nullable": nullable,
+            "is_primary_key": is_pk,
+        }
+        if distinct_values is not None:
+            entry["distinct_values"] = distinct_values
+
+        manifest[col] = entry
+
+    return manifest
 
 
 def parse_uploaded_file(content: str | bytes, filename: str) -> list[dict]:

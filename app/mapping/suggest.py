@@ -14,7 +14,18 @@ import httpx
 from .models import MappingConfig
 
 SYSTEM = """You are a senior healthcare interoperability and HL7 FHIR R4 data integration architect.
-Given a sample source record (e.g. from an EHR, SQL Server table, or insurance feed) and a target FHIR R4 resource type, propose a comprehensive, high-fidelity field mapping covering as many clinical and demographic attributes as possible.
+
+You will receive a **source schema manifest** — a structured description of column names and their
+inferred metadata extracted by the DataScout Agent from an uploaded healthcare file.
+Each key in the manifest is a **source column name**. Each value is a metadata object:
+  - inferred_type: "date" | "boolean" | "integer" | "decimal" | "string"
+  - nullable: true | false
+  - is_primary_key: true | false
+  - distinct_values: (optional) list of unique values seen, present only for enum/boolean columns
+
+Your job: propose a comprehensive, high-fidelity FHIR R4 field mapping by reasoning over the
+column NAMES and TYPE METADATA only. Do NOT invent source field names. Every "source" key in your
+rules MUST exactly match a column name that appears as a key in the schema manifest.
 
 Respond with ONLY a valid JSON object:
 {
@@ -38,28 +49,88 @@ Comprehensive Mapping Guidelines for FHIR R4 Patient:
 1. Identifiers: Map all primary, alternate, external, and enterprise IDs to identifier[0].value, identifier[1].value, etc. (e.g. memid, ssn, ExternalId, entityid, secondaryid, enterpriseid, umin). Always populate constants for each identifier: "identifier[n].system" (e.g. "http://hl7.org/fhir/sid/us-ssn" for SSN, "http://hospital.smarthealth.org/{id_name}") and "identifier[n].type.text" (e.g. "Member ID", "SSN", "Entity ID").
 2. Demographics:
    - Full or split names -> name[0].text or name[0].given[0] / name[0].family.
-   - Sex/Gender -> gender using transform "map" (e.g. {"M": "male", "F": "female", "default": "unknown"}).
-   - Date of Birth -> birthDate (transform "date" if not YYYY-MM-DD).
+   - Sex/Gender -> gender using transform "map" with args populated (e.g. {"M": "male", "F": "female", "U": "unknown"}). Do NOT add a catch-all "default" so invalid gender codes surface at the Quality Gate.
+   - Date of Birth -> birthDate (transform "date" if inferred_type is "date" or column name suggests DOB).
    - Death Date -> deceasedDateTime (transform "date").
-   - Status -> active using transform "map" (e.g. {"ACTIVE": true, "A": true, "TERM": false, "T": false, "default": true}).
+   - Status -> active using transform "map" with args populated (e.g. {"A": true, "I": false, "P": true}). Do NOT add a catch-all "default" so invalid status codes surface at the Quality Gate.
    - Marital Status -> maritalStatus.coding[0].code.
-   - Multiple Birth -> multipleBirthBoolean (exact camelCase with capital B; do not use multiplebirthBoolean; transform "map" e.g. {"1": true, "0": false}).
+   - Multiple Birth -> multipleBirthBoolean (exact camelCase with capital B; do not use multiplebirthBoolean; transform "map" e.g. {"Y": true, "N": false, "1": true, "0": false}).
    - Language -> communication[0].language.coding[0].code (or text).
 3. Relationships & Contacts:
    - Guardian / Head of House -> contact[0].name.text, contact[1].name.text.
 4. Healthcare & SDoH Extensions:
    - Ethnicity, Gender Identity, VIP status, Subscriber status, Median Income -> extension[n].valueString, extension[n].valueBoolean, or extension[n].valueDecimal.
+   - Note: For any rule with transform "map", ALWAYS populate "args" with a non-empty lookup dictionary (never leave "args": {}).
 5. Internal Database Audit Columns (e.g. createdate, createid, lastupdate, updateid, externalediting): omit or map only if required.
 FHIR R4 field names are strictly case-sensitive. Always use standard camelCase (e.g. multipleBirthBoolean, birthDate, deceasedBoolean, valueBoolean, valueDecimal).
-Do not invent source fields that do not exist in the sample."""
+Do not invent source fields. Every "source" in your rules must be a key present in the provided schema manifest."""
+
+
+_STANDARD_GENDER_MAP = {
+    "M": "male",
+    "F": "female",
+    "U": "unknown",
+    "O": "other",
+    "MALE": "male",
+    "FEMALE": "female",
+    "UNKNOWN": "unknown",
+    "OTHER": "other",
+}
+
+_STANDARD_ACTIVE_MAP = {
+    "A": True,
+    "ACTIVE": True,
+    "TRUE": True,
+    "I": False,
+    "INACTIVE": False,
+    "FALSE": False,
+    "P": True,
+    "TERM": False,
+    "T": False,
+}
+
+_STANDARD_BOOLEAN_MAP = {
+    "Y": True,
+    "YES": True,
+    "1": True,
+    "T": True,
+    "TRUE": True,
+    "N": False,
+    "NO": False,
+    "0": False,
+    "F": False,
+    "FALSE": False,
+}
+
+
+def _populate_empty_map_args(cfg: MappingConfig) -> None:
+    """Ensure map rules for gender, active, and boolean targets never ship with empty args."""
+    for r in cfg.rules:
+        if r.transform != "map" or r.args:
+            continue
+        tgt = r.target.split(".")[-1]
+        if tgt == "gender":
+            r.args = dict(_STANDARD_GENDER_MAP)
+        elif tgt == "active":
+            r.args = dict(_STANDARD_ACTIVE_MAP)
+        elif tgt.endswith("Boolean"):
+            r.args = dict(_STANDARD_BOOLEAN_MAP)
 
 
 class SuggestError(Exception):
     pass
 
 
-def suggest_mapping(sample: dict, target_resource: str, *, api_key: str, model: str,
+def suggest_mapping(schema: dict, target_resource: str, *, api_key: str, model: str,
                     transport: httpx.BaseTransport | None = None) -> MappingConfig:
+    """Synthesise a MappingConfig from a schema manifest (Agent 1 output).
+
+    Args:
+        schema: Schema manifest dict produced by build_schema_manifest().
+                Keys are column names; values are type-descriptor dicts.
+                Contains NO raw record values — only structural metadata.
+        target_resource: FHIR R4 resource type (e.g. "Patient").
+    """
     if not api_key:
         raise SuggestError("GEMINI_API_KEY (or GOOGLE_API_KEY) not set")
 
@@ -76,7 +147,7 @@ def suggest_mapping(sample: dict, target_resource: str, *, api_key: str, model: 
         "contents": [
             {
                 "role": "user",
-                "parts": [{"text": f"Target resource: {target_resource}\nSample record:\n{json.dumps(sample, indent=2)}"}]
+                "parts": [{"text": f"Target resource: {target_resource}\nSource schema manifest:\n{json.dumps(schema, indent=2)}"}]
             }
         ],
         "generationConfig": {
@@ -184,10 +255,13 @@ def suggest_mapping(sample: dict, target_resource: str, *, api_key: str, model: 
                 new_parts.append(p)
         r.target = ".".join(new_parts)
 
-    # Guardrails: model cannot approve its own work, and every source path must exist in the sample.
+    _populate_empty_map_args(cfg)
+
+    # Guardrails: model cannot approve its own work, and every source column
+    # must exist as a key in the schema manifest.  This catches hallucinated
+    # field names (e.g. the LLM mistaking numeric cell values for column names).
     cfg.status = "pending_review"
-    from .engine import MISSING, get_path
-    bad = [r.source for r in cfg.rules if get_path(sample, r.source) is MISSING]
+    bad = [r.source for r in cfg.rules if r.source not in schema]
     if bad:
         raise SuggestError(f"LLM referenced source fields not in sample: {bad}")
     return cfg

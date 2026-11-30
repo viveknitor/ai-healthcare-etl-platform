@@ -7,6 +7,10 @@ import Step2MappingContract from "../components/wizard/Step2MappingContract.jsx"
 import Step3QualityGate from "../components/wizard/Step3QualityGate.jsx";
 import Step4ReconciliationHub from "../components/wizard/Step4ReconciliationHub.jsx";
 import EditRecordModal from "../components/modals/EditRecordModal.jsx";
+import {
+  applyBulkRemediationToRow,
+  inferDateOrderPreference,
+} from "../utils/bulkRemediation.js";
 import InspectRecordModal from "../components/modals/InspectRecordModal.jsx";
 import AddRecordModal from "../components/modals/AddRecordModal.jsx";
 import DeliveryConfirmationModal from "../components/modals/DeliveryConfirmationModal.jsx";
@@ -73,6 +77,61 @@ const SAMPLE_PLANDATA_ROWS = [
     isvip: "1",
   },
 ];
+
+/**
+ * buildSchemaManifestFallback — client-side schema manifest builder.
+ *
+ * Used ONLY when fileData comes from the synthetic "Load Sample" path
+ * (which does not go through /upload/parse and therefore has no server-side
+ * schema_manifest).  For real file uploads the server always provides
+ * schema_manifest, so this function is a safety fallback only.
+ *
+ * Mirrors the logic in app/upload_pipeline.py :: build_schema_manifest().
+ * Sends column names + inferred type metadata to the LLM — zero raw values.
+ */
+function buildSchemaManifestFallback(rows) {
+  if (!rows || rows.length === 0) return {};
+
+  const DATE_RE = /^\d{4}-\d{2}-\d{2}$|^\d{1,2}[/-]\d{1,2}[/-]\d{2,4}$|^\d{1,2}-[A-Za-z]{3}-\d{2,4}$|^\d{8}$/;
+  const BOOL_RE = /^(true|false|yes|no|y|n|1|0|t|f)$/i;
+  const INT_RE  = /^-?\d+$/;
+  const DEC_RE  = /^-?\d+\.\d+$/;
+  const PK_HINTS = ["id", "memid", "member_id", "entityid", "ssn", "mrn", "patientid", "externalid", "enterpriseid"];
+
+  const columns = Object.keys(rows[0]);
+  const manifest = {};
+
+  for (const col of columns) {
+    const values = rows.map((r) => String(r[col] ?? "").trim());
+    const nonEmpty = values.filter((v) => v !== "" && v !== "null" && v !== "NULL");
+    const nullable = nonEmpty.length < values.length;
+
+    const votes = { date: 0, boolean: 0, integer: 0, decimal: 0, string: 0 };
+    for (const v of nonEmpty.slice(0, 50)) {
+      if (DATE_RE.test(v))      votes.date++;
+      else if (BOOL_RE.test(v)) votes.boolean++;
+      else if (INT_RE.test(v))  votes.integer++;
+      else if (DEC_RE.test(v))  votes.decimal++;
+      else                      votes.string++;
+    }
+    const inferredType =
+      nonEmpty.length === 0
+        ? "string"
+        : Object.entries(votes).sort((a, b) => b[1] - a[1])[0][0];
+
+    const uniqueRatio = nonEmpty.length > 0 ? new Set(nonEmpty).size / nonEmpty.length : 0;
+    const isPkCandidate = uniqueRatio > 0.95 && ["string", "integer"].includes(inferredType);
+    const isPk = isPkCandidate && PK_HINTS.some((h) => col.toLowerCase().includes(h));
+
+    const distinctSet = new Set(nonEmpty);
+    const entry = { inferred_type: inferredType, nullable, is_primary_key: isPk };
+    if (["string", "boolean"].includes(inferredType) && distinctSet.size <= 10) {
+      entry.distinct_values = [...distinctSet].sort();
+    }
+    manifest[col] = entry;
+  }
+  return manifest;
+}
 
 export default function UploadPage() {
   const [currentStep, setCurrentStep] = useState(1);
@@ -260,13 +319,14 @@ export default function UploadPage() {
     delivered: (report?.results || []).filter((r) => r.status === "delivered").length,
     created: (report?.results || []).filter((r) => r.status === "delivered" && r.mapping_details?.delivery_action === "created").length,
     updated: (report?.results || []).filter((r) => r.status === "delivered" && r.mapping_details?.delivery_action === "updated").length,
-    validated: (report?.results || []).filter((r) => r.status === "dry_run" || r.status === "validated").length,
+    validated: (report?.results || []).filter((r) => (r.status === "dry_run" || r.status === "validated") && !r.remediated).length,
+    fixed: (report?.results || []).filter((r) => (r.status === "dry_run" || r.status === "validated") && r.remediated).length,
     invalid: (report?.results || []).filter((r) => r.status === "invalid").length,
     failed: (report?.results || []).filter((r) => r.status === "failed").length,
   };
 
   const handleInitiateDelivery = () => {
-    if ((scenarioCounts.validated || 0) === 0) return;
+    if ((scenarioCounts.validated || 0) + (scenarioCounts.fixed || 0) === 0) return;
     const invalidCount = report?.summary?.counts?.invalid || 0;
     if (invalidCount > 0) {
       setConfirmDeliveryModalOpen(true);
@@ -320,6 +380,9 @@ export default function UploadPage() {
         headers: Object.keys(SAMPLE_PLANDATA_ROWS[0]),
         sample_rows: SAMPLE_PLANDATA_ROWS,
         all_rows: SAMPLE_PLANDATA_ROWS,
+        // Build schema manifest from the synthetic rows so synthesizeMapping
+        // sends only structural metadata to the LLM (no raw data values).
+        schema_manifest: buildSchemaManifestFallback(SAMPLE_PLANDATA_ROWS),
       };
       setFileData(syntheticFileData);
       setDatasetName("PlanData-Member");
@@ -334,11 +397,16 @@ export default function UploadPage() {
 
   // 3. AI Mapping Synthesis
   const synthesizeMapping = async (data = fileData) => {
-    if (!data?.sample_rows?.[0]) return;
+    // Guard: need schema_manifest (preferred) or at least sample_rows to build one on the fly
+    if (!data?.schema_manifest && !data?.sample_rows?.[0]) return;
     setBusy("suggest");
     setError("");
     try {
-      const m = await api.suggestMapping(data.sample_rows[0], targetResource);
+      // Use the schema manifest produced by Agent 1 (DataScout).
+      // This contains column names + type metadata only — zero raw PHI values —
+      // so the LLM cannot confuse numeric cell values for field names.
+      const schemaForLlm = data.schema_manifest ?? buildSchemaManifestFallback(data.sample_rows);
+      const m = await api.suggestMapping(schemaForLlm, targetResource);
       m.status = "approved";
       setMapping(m);
       if (m.metadata?.llm_metrics) {
@@ -643,9 +711,12 @@ export default function UploadPage() {
 
   // 8. In-Place Edit Record Handlers
   const handleStartEdit = (index, result) => {
-    const rawRow = result.source_record || fileData?.all_rows?.[index] || {};
+    // Resolve true index in report.results / fileData.all_rows (not filtered table index)
+    const realIdx = report?.results ? report.results.indexOf(result) : -1;
+    const resolvedIndex = realIdx >= 0 ? realIdx : index;
+    const rawRow = result.source_record || fileData?.all_rows?.[resolvedIndex] || {};
     setEditingRow({
-      index,
+      index: resolvedIndex,
       sourceId: result.source_id,
       errors: result.errors || [],
       data: { ...rawRow },
@@ -653,23 +724,106 @@ export default function UploadPage() {
     setEditingError("");
   };
 
-  const handleSaveEdit = async (formData) => {
+  const handleSaveEdit = async (formData, bulkOptions = {}) => {
     if (!editingRow || !mapping) return;
     try {
+      const updatedAll = [...(fileData.all_rows || [])];
+      const updatedResults = [...(report?.results || [])];
+
+      if (bulkOptions?.applyToAll && bulkOptions?.matchingIndices?.length > 0) {
+        const sig = bulkOptions.issueSignature;
+        const originalData = bulkOptions.originalData || {};
+        const editedCol =
+          sig?.col ||
+          Object.keys(formData).find((k) => formData[k] !== originalData[k]);
+        const preferredDateOrder =
+          sig?.category === "date_format" && editedCol
+            ? inferDateOrderPreference(originalData[editedCol], formData[editedCol])
+            : null;
+
+        updatedAll[editingRow.index] = formData;
+        const recordsToRevalidate = [{ index: editingRow.index, payload: formData }];
+
+        for (const idx of bulkOptions.matchingIndices) {
+          const siblingRow = updatedAll[idx] || updatedResults[idx]?.source_record || {};
+          const { updatedRow, changed } = applyBulkRemediationToRow(
+            siblingRow,
+            sig,
+            editedCol,
+            editedCol ? formData[editedCol] : undefined,
+            preferredDateOrder
+          );
+          if (changed) {
+            updatedAll[idx] = updatedRow;
+            recordsToRevalidate.push({ index: idx, payload: updatedRow });
+          }
+        }
+
+        const batchRes = await api.revalidateBatch(mapping, recordsToRevalidate);
+        for (const item of batchRes.results || []) {
+          const allErrors = [
+            ...(item.mapping_errors || []),
+            ...(item.validation_errors || []),
+          ];
+          const isNowValid = allErrors.length === 0;
+          const rowPayload = updatedAll[item.index] || {};
+          updatedResults[item.index] = {
+            ...updatedResults[item.index],
+            status: isNowValid ? "dry_run" : "invalid",
+            remediated: isNowValid,
+            errors: allErrors,
+            source_record: rowPayload,
+            target_record: item.resource || {},
+            reconciliation_table: item.reconciliation_table || [],
+            patient_summary: {
+              title: rowPayload.fullname || rowPayload.name || "Record",
+              subtitle: `Gender: ${item.resource?.gender || "—"} | DOB: ${item.resource?.birthDate || "—"}`,
+            },
+          };
+        }
+
+        setFileData((prev) => ({ ...prev, all_rows: updatedAll }));
+        const newCounts = {};
+        updatedResults.forEach((r) => {
+          newCounts[r.status] = (newCounts[r.status] || 0) + 1;
+        });
+
+        setReport((prev) => ({
+          ...prev,
+          summary: { total: updatedAll.length, counts: newCounts },
+          results: updatedResults,
+        }));
+
+        const primaryNowValid =
+          updatedResults[editingRow.index]?.status === "dry_run";
+        if (primaryNowValid) {
+          setEditingRow(null);
+          if ((newCounts.invalid || 0) === 0 && (newCounts.dry_run || 0) > 0) {
+            setIsValidated(true);
+          }
+        } else {
+          const remainingErrors = updatedResults[editingRow.index]?.errors || [];
+          setEditingRow((prev) =>
+            prev ? { ...prev, errors: remainingErrors, data: { ...formData } } : null
+          );
+          setEditingError(remainingErrors.join(" | "));
+        }
+        return;
+      }
+
       const transformRes = await api.transform(mapping, formData);
       const valErrors = transformRes.validation_errors || [];
       const mapErrors = transformRes.mapping_errors || [];
       const allErrors = [...mapErrors, ...valErrors];
 
-      const updatedAll = [...(fileData.all_rows || [])];
       updatedAll[editingRow.index] = formData;
       setFileData((prev) => ({ ...prev, all_rows: updatedAll }));
 
-      const updatedResults = [...(report?.results || [])];
       const isNowValid = allErrors.length === 0;
       updatedResults[editingRow.index] = {
         ...updatedResults[editingRow.index],
         status: isNowValid ? "dry_run" : "invalid",
+        remediated: isNowValid,
         errors: allErrors,
         source_record: formData,
         target_record: transformRes.resource || {},
@@ -698,7 +852,10 @@ export default function UploadPage() {
           setIsValidated(true);
         }
       } else {
-        setEditingError(allErrors.join("; "));
+        setEditingRow((prev) =>
+          prev ? { ...prev, errors: allErrors, data: { ...formData } } : null
+        );
+        setEditingError(allErrors.join(" | "));
       }
     } catch (e) {
       setEditingError(`Validation failed: ${e.message}`);
@@ -706,14 +863,16 @@ export default function UploadPage() {
   };
 
   // 9. Delete/Exclude Record Handler
-  const handleDeleteRecord = (index) => {
-    const id = fileData?.all_rows?.[index]?.memid || report?.results?.[index]?.source_id || `#${index + 1}`;
+  const handleDeleteRecord = (index, result) => {
+    const realIdx = result && report?.results ? report.results.indexOf(result) : -1;
+    const resolvedIndex = realIdx >= 0 ? realIdx : index;
+    const id = fileData?.all_rows?.[resolvedIndex]?.memid || report?.results?.[resolvedIndex]?.source_id || `#${resolvedIndex + 1}`;
     if (!window.confirm(`Exclude record ${id} from this ingestion batch?`)) return;
 
-    const updatedAll = (fileData.all_rows || []).filter((_, i) => i !== index);
+    const updatedAll = (fileData.all_rows || []).filter((_, i) => i !== resolvedIndex);
     setFileData((prev) => ({ ...prev, all_rows: updatedAll, total_rows: updatedAll.length }));
 
-    const updatedResults = (report?.results || []).filter((_, i) => i !== index);
+    const updatedResults = (report?.results || []).filter((_, i) => i !== resolvedIndex);
     const newCounts = {};
     updatedResults.forEach((r) => {
       newCounts[r.status] = (newCounts[r.status] || 0) + 1;
@@ -803,8 +962,10 @@ export default function UploadPage() {
         if (actualStatus !== "delivered" || deliveryAction !== "updated") return false;
       } else if (statusFilter === "quarantined" || statusFilter === "invalid") {
         if (actualStatus !== "invalid" && r.status !== "invalid") return false;
+      } else if (statusFilter === "fixed") {
+        if ((actualStatus !== "validated" && r.status !== "dry_run") || !r.remediated) return false;
       } else if (statusFilter === "validated" || statusFilter === "dry_run") {
-        if (actualStatus !== "validated" && r.status !== "dry_run") return false;
+        if ((actualStatus !== "validated" && r.status !== "dry_run") || r.remediated) return false;
       } else if (actualStatus !== statusFilter && r.status !== statusFilter) {
         return false;
       }
@@ -946,6 +1107,7 @@ export default function UploadPage() {
         editingRow={editingRow}
         editingError={editingError}
         headers={fileData?.headers || []}
+        allResults={report?.results || []}
         onClose={() => setEditingRow(null)}
         onSave={handleSaveEdit}
       />
@@ -979,7 +1141,7 @@ export default function UploadPage() {
           setStatusFilter("invalid");
           setCurrentStep(4);
         }}
-        validCount={scenarioCounts.validated}
+        validCount={(scenarioCounts.validated || 0) + (scenarioCounts.fixed || 0)}
         invalidCount={scenarioCounts.invalid}
         targetResource={targetResource}
         datasetName={datasetName}

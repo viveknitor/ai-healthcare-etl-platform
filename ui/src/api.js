@@ -20,8 +20,12 @@ export const api = {
     call(`/stats/reset?baseline=${baseline}`, {}),
   runPipeline: (count, dry_run, offset = 0, resource_type = "Patient") =>
     call("/pipelines/hapi-to-medplum", { count, dry_run, offset, resource_type }),
-  suggestMapping: (sample, target_resource) => call("/mappings/suggest", { sample, target_resource }),
+  // schema: schema_manifest dict from /upload/parse (column names → type metadata).
+  // Sends structural metadata only — raw record values are excluded to prevent
+  // the LLM from confusing data values for field names.
+  suggestMapping: (schema, target_resource) => call("/mappings/suggest", { schema, target_resource }),
   transform: (mapping, payload) => call("/transform", { mapping, payload }),
+  revalidateBatch: (mapping, records) => call("/upload/revalidate-batch", { mapping, records }),
   getLiveMedplumResource: (resourceType, resourceId) => call(`/medplum/live/${resourceType}/${resourceId}`),
   getMappings: () => call("/mappings"),
   saveMapping: (mapping) => call("/mappings/save", mapping),

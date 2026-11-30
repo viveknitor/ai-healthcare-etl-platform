@@ -1,8 +1,19 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
+import {
+  joinErrorContext,
+  getIssueSignature,
+  findMatchingInvalidIndices,
+  isProtectedUniqueField,
+  resolveSourceColumn,
+  normalizeDateToFhir,
+  normalizeDateTimeToFhir,
+  normalizeBooleanToFhir,
+  normalizeGenderToFhir,
+} from "../../utils/bulkRemediation.js";
 
 export function parseHumanDiagnostic(rawErr, rowData = {}, sourceId = "") {
   if (!rawErr) return null;
-  const str = String(rawErr);
+  const str = joinErrorContext(rawErr);
 
   // 1. Missing required source field (e.g. missing required source field 'memid')
   if (str.includes("missing required source field") || str.includes("missing required field")) {
@@ -24,27 +35,69 @@ export function parseHumanDiagnostic(rawErr, rowData = {}, sourceId = "") {
     };
   }
 
-  // 2. Boolean mapping lookup error (e.g. 'issubscriber' -> 'extension[11].valueBoolean' (map): no mapping for value 'Y'/'N')
+  // 2. Dictionary mapping lookup error (e.g. 'sex' -> 'gender', 'status' -> 'active', 'issubscriber' -> 'valueBoolean')
   if (str.includes("no mapping for value")) {
-    const matchVal = str.match(/no mapping for value '([^']+)'/);
+    const matchVal = str.match(/no mapping for value '([^']*)'/);
     const badVal = matchVal ? matchVal[1] : "";
     const colMatch = str.match(/'([^']+)'\s*->/);
     const col = colMatch ? colMatch[1] : "issubscriber";
-    let suggested = null;
-    const upper = badVal.toUpperCase();
-    if (upper === "Y" || upper === "1" || upper === "TRUE") suggested = "true";
-    if (upper === "N" || upper === "0" || upper === "FALSE") suggested = "false";
+    const targetMatch = str.match(/->\s*'([^']+)'/);
+    const targetField = (targetMatch ? targetMatch[1] : "").split(".").pop() || "";
+    const lowerCol = col.toLowerCase();
 
+    if (targetField === "gender" || lowerCol === "sex" || lowerCol === "gender") {
+      const suggestedGender = normalizeGenderToFhir(badVal);
+      return {
+        field: "gender",
+        col,
+        title: `Gender Code Mapping Notice (${col})`,
+        explanation: `The mapping rule for '${col}' has transform 'map' without a lookup entry for '${badVal}'. FHIR R4 Patient.gender expects 'male', 'female', 'other', or 'unknown'.`,
+        badValue: badVal,
+        suggestedFix: suggestedGender,
+        aiInstructions: [
+          suggestedGender
+            ? `1. Click '✨ Apply Fix: '${suggestedGender}'' below to normalize '${badVal}' to '${suggestedGender}'.`
+            : `1. Update '${col}' to 'male', 'female', 'other', or 'unknown' (or 'M'/'F'/'U').`,
+          "2. Or in Step 2: update the 'map' dictionary for this column to include this source code.",
+          "3. Click '💾 Save & Re-Validate Record'.",
+        ],
+      };
+    }
+
+    if (targetField === "active" || lowerCol === "status" || lowerCol === "active") {
+      const upperStatus = badVal.trim().toUpperCase();
+      let suggestedStatus = null;
+      if (["A", "ACTIVE", "1", "Y", "YES", "TRUE", "T"].includes(upperStatus)) suggestedStatus = "true";
+      else if (["I", "INACTIVE", "IN-ACTIVE", "0", "N", "NO", "FALSE", "F", "TERM"].includes(upperStatus)) suggestedStatus = "false";
+
+      return {
+        field: "active",
+        col,
+        title: `Status Code Mapping Notice (${col})`,
+        explanation: `The mapping rule for '${col}' has transform 'map' without a lookup entry for '${badVal}'. FHIR R4 Patient.active expects boolean 'true' (active) or 'false' (inactive).`,
+        badValue: badVal,
+        suggestedFix: suggestedStatus,
+        aiInstructions: [
+          suggestedStatus
+            ? `1. Click '✨ Apply Fix: '${suggestedStatus}'' below to normalize '${badVal}' to '${suggestedStatus}'.`
+            : `1. Change '${col}' to 'true' (active) or 'false' (inactive).`,
+          "2. Or in Step 2: update the 'map' dictionary for this column.",
+          "3. Click '💾 Save & Re-Validate Record'.",
+        ],
+      };
+    }
+
+    const suggestedBool = normalizeBooleanToFhir(badVal);
     return {
       field: col,
-      col: col,
+      col,
       title: `Boolean Code Mapping Notice (${col})`,
       explanation: `The mapping rule for '${col}' has transform 'map' without dictionary lookup rules for '${badVal}'. FHIR R4 booleans expect 'true' or 'false'.`,
       badValue: badVal,
-      suggestedFix: suggested,
+      suggestedFix: suggestedBool,
       aiInstructions: [
-        suggested
-          ? `1. Click '✨ Apply Fix: '${suggested}'' below to normalize '${badVal}' to '${suggested}'.`
+        suggestedBool
+          ? `1. Click '✨ Apply Fix: '${suggestedBool}'' below to normalize '${badVal}' to '${suggestedBool}'.`
           : `1. Change value to 'true' or 'false'.`,
         "2. Or in Step 2: change transform to 'direct' so FHIR boolean coercion handles 'Y'/'N' automatically.",
         "3. Click '💾 Save & Re-Validate Record'.",
@@ -57,40 +110,31 @@ export function parseHumanDiagnostic(rawErr, rowData = {}, sourceId = "") {
     const valMatch = str.match(/input_value='([^']+)'/);
     const badVal = valMatch ? valMatch[1] : "";
 
-    // Check if swapped YYYY-DD-MM (e.g. 1985-15-06)
-    const swapMatch = badVal.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
-    let suggestion = null;
-    let explanation = `The date '${badVal}' does not match standard FHIR R4 format (YYYY-MM-DD). Month must be between 01 and 12.`;
-
-    if (swapMatch) {
-      const y = swapMatch[1];
-      const p1 = parseInt(swapMatch[2], 10);
-      const p2 = parseInt(swapMatch[3], 10);
-      if (p1 > 12 && p2 <= 12) {
-        suggestion = `${y}-${String(p2).padStart(2, "0")}-${String(p1).padStart(2, "0")}`;
-        explanation = `The month and day are swapped ('${badVal}'). In FHIR R4, month '${p1}' is invalid because months only go up to 12. Swapping month and day yields '${suggestion}' (June 15, ${y}).`;
-      }
+    const suggestion = normalizeDateToFhir(badVal);
+    let explanation = `The date '${badVal}' does not match standard FHIR R4 format (YYYY-MM-DD).`;
+    if (suggestion) {
+      explanation = `The date '${badVal}' is in a non-FHIR format and can be normalized to '${suggestion}' (YYYY-MM-DD).`;
     }
 
-    const matchingCol = Object.keys(rowData).find(
-      (k) =>
-        rowData[k] === badVal ||
-        k.toLowerCase() === "dob" ||
-        k.toLowerCase().includes("birthdate") ||
-        k.toLowerCase().includes("date")
-    );
+    const col =
+      resolveSourceColumn(
+        rowData,
+        badVal,
+        ["dob", "birthdate", "birth_date"],
+        ["birth", "dob", "date"]
+      ) || "dob";
 
     return {
       field: "birthDate",
-      col: matchingCol || "dob",
+      col,
       title: "Date of Birth Format Violation",
       explanation: explanation,
       badValue: badVal,
       suggestedFix: suggestion || "YYYY-MM-DD",
       aiInstructions: [
-        `1. Check the date value '${badVal}' in the '${matchingCol || "dob"}' field.`,
+        `1. Check the date value '${badVal}' in the '${col}' field.`,
         suggestion
-          ? `2. Swap month and day: click the button below to apply '${suggestion}'.`
+          ? `2. Click '✨ Apply Fix: '${suggestion}'' above to normalize '${col}' to '${suggestion}'.`
           : "2. Ensure the format is strictly YYYY-MM-DD (e.g. 1985-06-15).",
         "3. Click '💾 Save & Re-Validate Record' to certify and promote the record to validated.",
       ],
@@ -101,19 +145,19 @@ export function parseHumanDiagnostic(rawErr, rowData = {}, sourceId = "") {
   if (str.includes("deceasedDateTime") || str.includes("DateTime value")) {
     const valMatch = str.match(/input_value='([^']+)'/);
     const badVal = valMatch ? valMatch[1] : "";
-    const cleanDate = badVal.split("T")[0];
-    const suggestion = cleanDate || "YYYY-MM-DD";
+    const suggestion = normalizeDateTimeToFhir(badVal) || badVal.split("T")[0] || "YYYY-MM-DD";
 
-    const matchingCol = Object.keys(rowData).find(
-      (k) =>
-        rowData[k] === badVal ||
-        k.toLowerCase().includes("death") ||
-        k.toLowerCase().includes("date")
-    );
+    const col =
+      resolveSourceColumn(
+        rowData,
+        badVal,
+        ["deathdate", "death_date", "deceaseddatetime"],
+        ["death", "deceased", "date"]
+      ) || "deathdate";
 
     return {
       field: "deceasedDateTime",
-      col: matchingCol || "deathdate",
+      col,
       title: "DateTime Format Notice (Missing Timezone)",
       explanation: `FHIR R4 dateTime requires an explicit UTC timezone offset ('Z' or '+00:00') if time is specified, or a clean date (YYYY-MM-DD). Value '${badVal}' has no timezone.`,
       badValue: badVal,
@@ -126,7 +170,27 @@ export function parseHumanDiagnostic(rawErr, rowData = {}, sourceId = "") {
     };
   }
 
-  // 5. Choice type collision (e.g. multipleBirth)
+  // 5. Enum / required code check (e.g. Patient.gender)
+  if (str.includes("not in [")) {
+    const sig = getIssueSignature(str, rowData);
+    const suggested = sig.field === "gender" ? normalizeGenderToFhir(sig.badValue) : null;
+    return {
+      field: sig.field,
+      col: sig.col,
+      title: `Invalid Code Value (${sig.col})`,
+      explanation: `Value '${sig.badValue}' is not an allowed FHIR R4 ${sig.field} code.`,
+      badValue: sig.badValue,
+      suggestedFix: suggested,
+      aiInstructions: [
+        suggested
+          ? `1. Click '✨ Apply Fix: '${suggested}'' below to normalize '${sig.badValue}' to '${suggested}'.`
+          : `1. Update '${sig.col}' to a valid FHIR R4 code.`,
+        "2. Click '💾 Save & Re-Validate Record'.",
+      ],
+    };
+  }
+
+  // 6. Choice type collision (e.g. multipleBirth)
   if (str.includes("Any of one field value is expected from this list")) {
     return {
       field: "multipleBirth",
@@ -174,6 +238,7 @@ export default function EditRecordModal({
   editingRow,
   editingError,
   headers = [],
+  allResults = [],
   onClose,
   onSave,
 }) {
@@ -181,6 +246,25 @@ export default function EditRecordModal({
   const [localError, setLocalError] = useState("");
   const [newFieldName, setNewFieldName] = useState("");
   const [showAddField, setShowAddField] = useState(false);
+  const [applyToAllMatching, setApplyToAllMatching] = useState(true);
+  const [saving, setSaving] = useState(false);
+
+  const issueSignature = useMemo(() => {
+    if (!editingRow?.errors?.length) return null;
+    return getIssueSignature(editingRow.errors, editingRow.data || {});
+  }, [editingRow]);
+
+  const matchingIndices = useMemo(() => {
+    if (!editingRow?.errors?.length || !allResults?.length) return [];
+    return findMatchingInvalidIndices(
+      allResults,
+      editingRow.errors,
+      editingRow.data || {},
+      editingRow.index
+    );
+  }, [allResults, editingRow]);
+
+  const isUniqueProtected = isProtectedUniqueField(issueSignature?.col);
 
   // Synchronize form fields whenever a row is selected for editing
   useEffect(() => {
@@ -193,18 +277,26 @@ export default function EditRecordModal({
         }
       });
       setFormData(initial);
-      setLocalError(editingError || "");
       setNewFieldName("");
       setShowAddField(false);
+      setApplyToAllMatching(!isProtectedUniqueField(
+        editingRow.errors?.length ? getIssueSignature(editingRow.errors, editingRow.data || {}).col : null
+      ));
+      setSaving(false);
     }
-  }, [editingRow, editingError, headers]);
+  }, [editingRow, headers]);
+
+  // Sync validation errors from parent without wiping in-progress form edits
+  useEffect(() => {
+    setLocalError(editingError || "");
+  }, [editingError]);
 
   if (!editingRow) return null;
 
   const activeDiagError =
-    localError || (editingRow.errors && editingRow.errors.length > 0 ? editingRow.errors[0] : null);
+    localError || (editingRow.errors && editingRow.errors.length > 0 ? joinErrorContext(editingRow.errors) : null);
   const diagnostic = activeDiagError
-    ? parseHumanDiagnostic(activeDiagError, formData, editingRow.sourceId)
+    ? parseHumanDiagnostic(activeDiagError, editingRow.data || formData, editingRow.sourceId)
     : null;
 
   const handleApplyAutoFix = (suggestedValue, targetCol) => {
@@ -212,11 +304,12 @@ export default function EditRecordModal({
     const colToUpdate =
       targetCol ||
       diagnostic?.col ||
-      Object.keys(formData).find(
-        (k) =>
-          k.toLowerCase() === "dob" ||
-          k.toLowerCase().includes("date") ||
-          formData[k] === diagnostic?.badValue
+      issueSignature?.col ||
+      resolveSourceColumn(
+        formData,
+        diagnostic?.badValue,
+        ["dob", "birthdate", "birth_date"],
+        ["birth", "dob", "date"]
       );
     if (colToUpdate) {
       setFormData((prev) => ({ ...prev, [colToUpdate]: suggestedValue }));
@@ -240,8 +333,18 @@ export default function EditRecordModal({
     });
   };
 
-  const handleSave = () => {
-    onSave(formData);
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      await onSave(formData, {
+        applyToAll: !isUniqueProtected && applyToAllMatching && matchingIndices.length > 0,
+        matchingIndices,
+        issueSignature,
+        originalData: editingRow.data || {},
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
   const formKeys = Object.keys(formData);
@@ -382,9 +485,14 @@ export default function EditRecordModal({
           ) : (
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
               {formKeys.map((col) => {
-                const isErrCol = (editingRow.errors || []).some((err) =>
-                  err.toLowerCase().includes(col.toLowerCase())
-                );
+                const lowerCol = col.toLowerCase();
+                const isErrCol =
+                  (diagnostic?.col && lowerCol === diagnostic.col.toLowerCase()) ||
+                  (issueSignature?.col && lowerCol === issueSignature.col.toLowerCase()) ||
+                  (editingRow.errors || []).some((err) => {
+                    const lowerErr = String(err).toLowerCase();
+                    return lowerErr.includes(lowerCol) || (lowerCol === "dob" && lowerErr.includes("birthdate"));
+                  });
                 const isMissing = !formData[col] && isErrCol;
 
                 return (
@@ -458,10 +566,60 @@ export default function EditRecordModal({
           )}
         </div>
 
+        {/* Bulk Remediation Banner when sibling records share the same column issue */}
+        {matchingIndices.length > 0 && (
+          <div
+            style={{
+              margin: "0 20px 12px",
+              padding: "10px 14px",
+              background: isUniqueProtected
+                ? "rgba(245, 158, 11, 0.1)"
+                : "rgba(16, 185, 129, 0.1)",
+              border: isUniqueProtected
+                ? "1px solid rgba(245, 158, 11, 0.35)"
+                : "1px solid rgba(16, 185, 129, 0.35)",
+              borderRadius: "var(--radius-sm)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "12px",
+              flexWrap: "wrap",
+            }}
+          >
+            <label
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "8px",
+                fontSize: "12px",
+                fontWeight: 600,
+                color: isUniqueProtected ? "#fcd34d" : "#6ee7b7",
+                cursor: isUniqueProtected ? "not-allowed" : "pointer",
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={!isUniqueProtected && applyToAllMatching}
+                disabled={isUniqueProtected}
+                onChange={(e) => setApplyToAllMatching(e.target.checked)}
+              />
+              <span>
+                {isUniqueProtected
+                  ? `⚠️ ${matchingIndices.length} other record(s) also lack '${issueSignature?.col}', but unique IDs cannot be bulk-overwritten.`
+                  : `🔁 Apply fix to all ${matchingIndices.length + 1} records with this '${issueSignature?.col || issueSignature?.field || "column"}' issue (all formats normalized in one go)`}
+              </span>
+            </label>
+          </div>
+        )}
+
         <div className="modal-header" style={{ borderTop: "1px solid var(--card-border)", justifyContent: "flex-end", gap: "10px" }}>
-          <button className="secondary" onClick={onClose}>Cancel</button>
-          <button className="primary" onClick={handleSave}>
-            💾 Save &amp; Re-Validate Record
+          <button className="secondary" onClick={onClose} disabled={saving}>Cancel</button>
+          <button className="primary" onClick={handleSave} disabled={saving}>
+            {saving
+              ? "⏳ Validating…"
+              : !isUniqueProtected && applyToAllMatching && matchingIndices.length > 0
+              ? `💾 Save & Fix All (${matchingIndices.length + 1} Records)`
+              : "💾 Save & Re-Validate Record"}
           </button>
         </div>
       </div>

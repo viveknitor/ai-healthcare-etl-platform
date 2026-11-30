@@ -24,8 +24,8 @@ from .mapping.models import MappingConfig
 from .mapping.storage import list_mappings, load_mapping, save_mapping
 from .mapping.suggest import SuggestError, suggest_mapping
 from .pipeline import generate_dynamic_reconciliation, run_hapi_to_medplum
+from .upload_pipeline import build_schema_manifest, ingest_uploaded_records, parse_uploaded_file, stream_uploaded_records
 from .telemetry import telemetry
-from .upload_pipeline import ingest_uploaded_records, parse_uploaded_file, stream_uploaded_records
 from .validation import validate_fhir
 
 app = FastAPI(title="Healthcare ETL")
@@ -109,7 +109,11 @@ class PipelineRequest(BaseModel):
 
 
 class SuggestRequest(BaseModel):
-    sample: dict
+    # schema_manifest: column-name → type-descriptor dict produced by Agent 1 (DataScout).
+    # Contains ONLY structural metadata (inferred_type, nullable, is_primary_key, distinct_values).
+    # Raw record values are intentionally excluded to prevent the LLM from confusing
+    # data values (e.g. Excel serial dates like 45899) for column/field names.
+    schema: dict
     target_resource: str = "Patient"
 
 
@@ -122,6 +126,16 @@ class HealRequest(BaseModel):
 class TransformRequest(BaseModel):
     mapping: MappingConfig
     payload: dict
+
+
+class BatchRecordItem(BaseModel):
+    index: int
+    payload: dict
+
+
+class BatchRevalidateRequest(BaseModel):
+    mapping: MappingConfig
+    records: list[BatchRecordItem]
 
 
 class UploadExecuteRequest(BaseModel):
@@ -215,7 +229,7 @@ def hapi_to_medplum(req: PipelineRequest):
 def suggest(req: SuggestRequest):
     s = get_settings()
     try:
-        cfg = suggest_mapping(req.sample, req.target_resource, api_key=s.gemini_api_key, model=s.gemini_model)
+        cfg = suggest_mapping(req.schema, req.target_resource, api_key=s.gemini_api_key, model=s.gemini_model)
         _record_llm_from_config(cfg, s.gemini_model)
         return cfg
     except SuggestError as e:
@@ -291,6 +305,31 @@ def transform(req: TransformRequest):
     }
 
 
+@app.post("/upload/revalidate-batch")
+def revalidate_batch(req: BatchRevalidateRequest):
+    results = []
+    for item in req.records:
+        try:
+            resource, errors = apply_mapping(req.mapping, item.payload)
+        except MappingNotApproved as e:
+            raise HTTPException(409, str(e))
+        recon = generate_dynamic_reconciliation(
+            item.payload,
+            resource,
+            source_name="Input Sample",
+            target_name=req.mapping.target_resource,
+            mapping=req.mapping,
+        )
+        results.append({
+            "index": item.index,
+            "resource": resource,
+            "mapping_errors": errors,
+            "validation_errors": validate_fhir(resource),
+            "reconciliation_table": recon,
+        })
+    return {"results": results}
+
+
 @app.get("/mappings")
 def get_all_mappings():
     return {"mappings": list_mappings()}
@@ -312,9 +351,10 @@ async def upload_and_parse_file(file: UploadFile = File(...)):
         return {
             "filename": file.filename,
             "total_rows": len(rows),
-            "sample_rows": rows[:5],
+            "sample_rows": rows[:5],      # used by UI preview table only — NOT sent to LLM
             "all_rows": rows,
             "headers": list(rows[0].keys()),
+            "schema_manifest": build_schema_manifest(rows),  # Agent 1 → Agent 2 handoff payload
         }
     except HTTPException:
         raise

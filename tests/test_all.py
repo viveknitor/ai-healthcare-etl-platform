@@ -978,6 +978,44 @@ def test_request_with_retry_handles_medplum_ms_before_next():
     assert abs(slept[0] - 36.522) < 0.1
 
 
+def test_upload_revalidate_batch_endpoint():
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    client = TestClient(app)
+    mapping = {
+        "name": "batch_reval_test",
+        "version": 1,
+        "target_resource": "Patient",
+        "status": "approved",
+        "rules": [
+            {"source": "memid", "target": "identifier[0].value", "required": True},
+            {"source": "dob", "target": "birthDate", "transform": "direct"},
+        ],
+    }
+    resp = client.post(
+        "/upload/revalidate-batch",
+        json={
+            "mapping": mapping,
+            "records": [
+                {"index": 0, "payload": {"memid": "M1", "dob": "1985-06-15"}},
+                {"index": 2, "payload": {"memid": "M3", "dob": "1990-03-22"}},
+                {"index": 4, "payload": {"memid": "M5", "dob": "not-a-date"}},
+            ],
+        },
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert len(data["results"]) == 3
+    assert data["results"][0]["index"] == 0
+    assert data["results"][0]["validation_errors"] == []
+    assert data["results"][1]["index"] == 2
+    assert data["results"][1]["validation_errors"] == []
+    assert data["results"][2]["index"] == 4
+    assert len(data["results"][2]["validation_errors"]) > 0
+
+
+
 
 
 
