@@ -14,6 +14,16 @@ function expandTwoDigitYear(yy) {
   return String(n > currentTwoDigit ? 1900 + n : 2000 + n);
 }
 
+function clampIsoCalendarDate(iso) {
+  const m = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return iso;
+  const year = parseInt(m[1], 10);
+  const month = Math.min(12, Math.max(1, parseInt(m[2], 10)));
+  const maxDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const day = Math.min(maxDay, Math.max(1, parseInt(m[3], 10)));
+  return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
 /**
  * Deterministically normalize common healthcare date formats to ISO YYYY-MM-DD locally (zero PHI to LLM).
  */
@@ -25,8 +35,8 @@ export function normalizeLocalDateToIso(rawVal) {
   const serial = convertExcelSerialToIso(s);
   if (serial) return serial;
 
-  // 2. Already ISO YYYY-MM-DD
-  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  // 2. Already ISO YYYY-MM-DD (clamp impossible calendar days like 2025-02-30 -> 2025-02-28)
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return clampIsoCalendarDate(s);
 
   // 3. DD-Mon-YYYY or DD Mon YYYY or DD-Mon-YY (e.g. 15-Jun-1985, 15 Jun 85)
   const monMatch = s.match(/^(\d{1,2})[-\s]([A-Za-z]{3,9})[-\s](\d{2,4})$/);
@@ -114,7 +124,7 @@ function resolveBirthDateColumn(rowData = {}, badVal = "") {
 
 export function parseHumanDiagnostic(rawErr, rowData = {}, sourceId = "") {
   if (!rawErr) return null;
-  const str = String(rawErr);
+  const str = Array.isArray(rawErr) ? rawErr.filter(Boolean).join("\n") : String(rawErr);
 
   // 1. Missing required source field
   if (str.includes("missing required source field") || str.includes("missing required field")) {
@@ -188,7 +198,10 @@ export function parseHumanDiagnostic(rawErr, rowData = {}, sourceId = "") {
 
     const normalizedDate = normalizeLocalDateToIso(badVal);
     const isValidSuggestion = Boolean(normalizedDate && normalizedDate !== badVal);
-    const explanation = isValidSuggestion
+    const isClampedCalendar = isValidSuggestion && /^\d{4}-\d{2}-\d{2}$/.test(badVal);
+    const explanation = isClampedCalendar
+      ? `The date '${badVal}' in '${matchingCol}' is not a valid calendar date; closest valid date is '${normalizedDate}'.`
+      : isValidSuggestion
       ? `The date '${badVal}' in '${matchingCol}' can be normalized to ISO-8601 '${normalizedDate}'.`
       : `The date '${badVal}' does not match standard FHIR R4 format (YYYY-MM-DD).`;
 
@@ -314,7 +327,7 @@ export function groupFixableQuarantineIssues(results = [], allRows = []) {
     const isInvalid = r?.status === "invalid" || (r?.errors && r.errors.length > 0);
     if (!isInvalid || !r.errors?.length) return;
     const rowData = r.source_record || allRows[index] || {};
-    const diag = parseHumanDiagnostic(r.errors[0], rowData, r.source_id);
+    const diag = parseHumanDiagnostic(r.errors, rowData, r.source_id);
     if (!diag || !diag.col || !diag.suggestedFix || diag.suggestedFix === "YYYY-MM-DD") return;
 
     const category = diag.category || (diag.field === "birthDate" ? "date_format" : diag.field);

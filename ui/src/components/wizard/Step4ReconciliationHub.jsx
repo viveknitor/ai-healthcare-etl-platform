@@ -146,12 +146,23 @@ export default function Step4ReconciliationHub({
           )}
           {r.errors && r.errors.length > 0 && (
             <div className="mt-1 text-xs text-[var(--bad)] leading-snug">
-              {formatHumanTableRowError(r.errors[0], r.source_id)}
+              {formatHumanTableRowError(r.errors, r.source_id)}
             </div>
           )}
         </td>
         <td className="px-3 py-2.5 text-right">
           <div className="inline-flex items-center gap-1">
+            {isInvalid && (
+              <Button
+                size="sm"
+                variant="primary"
+                aria-label={`Check and fix record ${r.source_id}`}
+                onClick={() => onStartEdit(globalIdx, r)}
+              >
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                Check &amp; Fix
+              </Button>
+            )}
             <Button
               size="sm"
               variant="secondary"
@@ -161,15 +172,17 @@ export default function Step4ReconciliationHub({
               <Search className="h-3.5 w-3.5" aria-hidden="true" />
               Inspect
             </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              aria-label={`Edit record ${r.source_id}`}
-              onClick={() => onStartEdit(globalIdx, r)}
-            >
-              <Pencil className="h-3.5 w-3.5 text-[var(--brand)]" aria-hidden="true" />
-              Edit
-            </Button>
+            {!isInvalid && (
+              <Button
+                size="sm"
+                variant="secondary"
+                aria-label={`Edit record ${r.source_id}`}
+                onClick={() => onStartEdit(globalIdx, r)}
+              >
+                <Pencil className="h-3.5 w-3.5 text-[var(--brand)]" aria-hidden="true" />
+                Edit
+              </Button>
+            )}
             <Button
               size="icon"
               variant="danger"
@@ -366,7 +379,7 @@ export default function Step4ReconciliationHub({
                     onClick={() => onBulkFix(g)}
                   >
                     <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                    {g.buttonLabel} ({g.count})
+                    {g.count > 1 ? `Mass Fix: ${g.buttonLabel} (${g.count})` : `${g.buttonLabel} (${g.count})`}
                   </Button>
                 ))}
               </div>

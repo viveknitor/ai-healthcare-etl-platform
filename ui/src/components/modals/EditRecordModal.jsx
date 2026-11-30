@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
-import { Stethoscope, Sparkles, Plus, X, Save } from "lucide-react";
+import { Stethoscope, Sparkles, Plus, X, Save, CheckCircle2 } from "lucide-react";
 import { parseHumanDiagnostic, formatHumanTableRowError } from "@/utils/errorDiagnostics.js";
 import AppDialog from "@/components/ui/Dialog.jsx";
 import Button from "@/components/ui/Button.jsx";
@@ -50,22 +50,32 @@ export default function EditRecordModal({
   );
 
   const activeDiagError =
-    localError || (editingRow?.errors && editingRow.errors.length > 0 ? editingRow.errors[0] : null);
+    localError || (editingRow?.errors && editingRow.errors.length > 0 ? editingRow.errors.join("\n") : null);
   const diagnostic = activeDiagError
     ? parseHumanDiagnostic(activeDiagError, formData, editingRow?.sourceId)
     : null;
 
+  const resolveFixCol = (targetCol) =>
+    targetCol ||
+    diagnostic?.col ||
+    Object.keys(formData).find(
+      (k) =>
+        k.toLowerCase() === "dob" ||
+        k.toLowerCase().includes("date") ||
+        formData[k] === diagnostic?.badValue
+    );
+
+  const resolvedFixCol = diagnostic?.suggestedFix ? resolveFixCol(diagnostic.col) : null;
+  const isFixApplied = Boolean(
+    diagnostic?.suggestedFix &&
+      diagnostic.suggestedFix !== "YYYY-MM-DD" &&
+      resolvedFixCol &&
+      String(formData[resolvedFixCol] ?? "").trim() === String(diagnostic.suggestedFix).trim()
+  );
+
   const handleApplyAutoFix = (suggestedValue, targetCol) => {
     if (!suggestedValue) return;
-    const colToUpdate =
-      targetCol ||
-      diagnostic?.col ||
-      Object.keys(formData).find(
-        (k) =>
-          k.toLowerCase() === "dob" ||
-          k.toLowerCase().includes("date") ||
-          formData[k] === diagnostic?.badValue
-      );
+    const colToUpdate = resolveFixCol(targetCol);
     if (colToUpdate) {
       setFormData((prev) => ({ ...prev, [colToUpdate]: suggestedValue }));
       setLocalError("");
@@ -161,11 +171,26 @@ export default function EditRecordModal({
                 {diagnostic.suggestedFix && diagnostic.suggestedFix !== "YYYY-MM-DD" && (
                   <Button
                     size="sm"
-                    variant="success"
+                    variant={isFixApplied ? "secondary" : "success"}
+                    disabled={isFixApplied}
                     onClick={() => handleApplyAutoFix(diagnostic.suggestedFix, diagnostic.col)}
+                    className={
+                      isFixApplied
+                        ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700"
+                        : undefined
+                    }
                   >
-                    <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                    Apply Fix: {diagnostic.suggestedFix}
+                    {isFixApplied ? (
+                      <>
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                        Applied: {diagnostic.suggestedFix}
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                        Apply Fix: {diagnostic.suggestedFix}
+                      </>
+                    )}
                   </Button>
                 )}
               </div>
