@@ -118,3 +118,22 @@ def test_reconciliation_tracks_compacted_contact_and_extension_indices_dynamical
     assert recon["deathdate"]["target_display"] == "—"
     assert recon["marital"]["status"] == "preserved"
     assert recon["marital"]["target_display"] == "W"
+
+
+def test_apply_mapping_parses_full_month_name_dates():
+    cfg = MappingConfig(
+        name="full_month_dates",
+        target_resource="Patient",
+        status="approved",
+        rules=[
+            {"source": "memid", "target": "identifier[0].value"},
+            {"source": "dob", "target": "birthDate", "transform": "date"},
+        ],
+    )
+    res, errors = apply_mapping(cfg, {"memid": "M1", "dob": "08-April-1990"})
+    assert errors == []
+    assert res["birthDate"] == "1990-04-08"
+
+    res2, errors2 = apply_mapping(cfg, {"memid": "M2", "dob": "DOB: 1992-02-28"})
+    assert errors2 == []
+    assert res2["birthDate"] == "1992-02-28"
