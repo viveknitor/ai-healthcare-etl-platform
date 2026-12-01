@@ -21,6 +21,12 @@ import DropZone from "@/components/ui/DropZone.jsx";
 import EditRecordModal from "@/components/modals/EditRecordModal.jsx";
 import SidebarNav from "@/components/layout/SidebarNav.jsx";
 import Step1SourceIntake from "@/components/wizard/Step1SourceIntake.jsx";
+import Step2MappingContract from "@/components/wizard/Step2MappingContract.jsx";
+import {
+  generateUniqueContractName,
+  computeContractCompatibility,
+  rankSavedContracts,
+} from "@/utils/mappingCompatibility.js";
 import AgentWorkflowVisualizer from "@/components/AgentWorkflowVisualizer.jsx";
 import StepperHeader from "@/components/wizard/StepperHeader.jsx";
 import DeliveryCompleteModal from "@/components/modals/DeliveryCompleteModal.jsx";
@@ -470,5 +476,133 @@ describe("Redesigned UI components", () => {
     expect(placeholderGroup?.count).toBe(2);
     expect(placeholderGroup?.buttonLabel).toBe("Clear Placeholder Dates");
     expect(placeholderGroup?.fixes[0].suggestedFix).toBe("");
+  });
+});
+
+describe("reuse existing mapping contracts", () => {
+  it("generates collision-safe contract names for newly synthesized batches", () => {
+    const existing = [
+      { name: "member_data_patient", filename: "member_data_patient.json" },
+      { name: "member_data_patient_2", filename: "member_data_patient_2.json" },
+    ];
+    expect(generateUniqueContractName("member_data", "Patient", existing)).toBe(
+      "member_data_patient_3"
+    );
+    expect(generateUniqueContractName("claims_feed", "Patient", existing)).toBe(
+      "claims_feed_patient"
+    );
+  });
+
+  it("computes column compatibility and ranks best matching contracts first", () => {
+    const contracts = [
+      {
+        name: "partial_contract",
+        filename: "partial_contract.json",
+        target_resource: "Patient",
+        rules: [{ source: "memid" }, { source: "legacy_col" }],
+      },
+      {
+        name: "exact_contract",
+        filename: "exact_contract.json",
+        target_resource: "Patient",
+        rules: [{ source: "memid" }, { source: "dob" }],
+      },
+    ];
+    const compat = computeContractCompatibility(contracts[0], ["memid", "dob"]);
+    expect(compat.matchedCount).toBe(1);
+    expect(compat.newColumns).toEqual(["dob"]);
+    expect(compat.missingSources).toEqual(["legacy_col"]);
+
+    const ranked = rankSavedContracts(contracts, ["memid", "dob"], "Patient");
+    expect(ranked[0].name).toBe("exact_contract");
+    expect(ranked[0].compatibility.isExactMatch).toBe(true);
+  });
+
+  it("Step1SourceIntake does not render a mapping strategy dropdown", () => {
+    render(
+      <Step1SourceIntake
+        fileData={{ filename: "batch2.xlsx", total_rows: 10, headers: ["memid", "dob"], all_rows: [{ memid: "M1", dob: "1990-01-01" }] }}
+        datasetName="batch2"
+        setDatasetName={() => {}}
+        targetResource="Patient"
+        setTargetResource={() => {}}
+        selectedColumns={["memid", "dob"]}
+        setSelectedColumns={() => {}}
+        onFileUpload={() => {}}
+        onLoadSample={() => {}}
+        onProceed={() => {}}
+        busy=""
+      />
+    );
+    expect(screen.queryByLabelText(/Mapping Strategy for Step 2/i)).toBeNull();
+  });
+
+  it("Step2MappingContract renders existing contract picker and drift notice", () => {
+    const onSelect = vi.fn();
+    render(
+      <Step2MappingContract
+        mapping={{
+          name: "member_patient",
+          version: 1,
+          target_resource: "Patient",
+          status: "pending_review",
+          rules: [{ source: "memid", target: "identifier[0].value", transform: "direct", required: true }],
+        }}
+        allHeaders={["memid", "dob"]}
+        mappedSources={new Set(["memid"])}
+        unmappedHeaders={["dob"]}
+        savedMappings={[
+          {
+            _key: "member_patient.json",
+            filename: "member_patient.json",
+            name: "member_patient",
+            version: 1,
+            target_resource: "Patient",
+            compatibility: { matchedCount: 1, totalBatchCols: 2 },
+          },
+        ]}
+        selectedSavedContractKey="member_patient.json"
+        onSelectSavedContract={onSelect}
+        contractOrigin="saved"
+        compatibility={{
+          matchedCount: 1,
+          totalBatchCols: 2,
+          newColumns: ["dob"],
+          missingSources: ["old_col"],
+        }}
+        onSynthesize={() => {}}
+        onApprove={() => {}}
+        onSaveContract={() => {}}
+        onProceed={() => {}}
+        busy=""
+      />
+    );
+    expect(screen.getByText(/Saved Contract Compatibility \(1\/2 batch cols\)/i)).toBeInTheDocument();
+    const picker = screen.getByLabelText(/Load existing saved contract/i);
+    fireEvent.change(picker, { target: { value: "member_patient.json" } });
+    expect(onSelect).toHaveBeenCalledWith("member_patient.json");
+  });
+
+  it("MappingContractViewer Save Contract shows Update Existing vs Save as New File for saved contracts", () => {
+    const onSave = vi.fn();
+    render(
+      <MappingContractViewer
+        mapping={{
+          name: "member_patient",
+          version: 2,
+          target_resource: "Patient",
+          status: "approved",
+          rules: [{ source: "memid", target: "identifier[0].value", transform: "direct" }],
+        }}
+        approved={true}
+        contractOrigin="saved"
+        onSaveContract={onSave}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Save Contract/i }));
+    const nameInput = screen.getByLabelText(/Contract Name/i);
+    fireEvent.change(nameInput, { target: { value: "member_patient_copy" } });
+    fireEvent.click(screen.getByRole("button", { name: /Save as New File/i }));
+    expect(onSave).toHaveBeenCalledWith({ name: "member_patient_copy", createNew: true });
   });
 });

@@ -18,6 +18,7 @@ import Button from "@/components/ui/Button.jsx";
 import Badge from "@/components/ui/Badge.jsx";
 import EmptyState from "@/components/ui/EmptyState.jsx";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card.jsx";
+import { generateUniqueContractName, getSavedContractKey } from "@/utils/mappingCompatibility.js";
 
 const SAMPLE_PRESETS = {
   Patient: {
@@ -52,6 +53,7 @@ export default function MappingPage() {
   );
   const [target, setTarget] = useState("Patient");
   const [mapping, setMapping] = useState(null);
+  const [contractOrigin, setContractOrigin] = useState(null);
   const [savedMappings, setSavedMappings] = useState([]);
   const [preview, setPreview] = useState(null);
   const [busy, setBusy] = useState("");
@@ -96,7 +98,9 @@ export default function MappingPage() {
     try {
       const sample = parseSample();
       const suggested = await api.suggestMapping(sample, target);
-      setMapping(suggested);
+      const uniqueName = generateUniqueContractName(suggested.name || target, target, savedMappings);
+      setMapping({ ...suggested, name: uniqueName });
+      setContractOrigin("ai");
       toast.success("Synthesized draft FHIR R4 mapping contract");
     } catch (e) {
       setError(e.message);
@@ -121,11 +125,21 @@ export default function MappingPage() {
     }
   }
 
-  async function handleSaveContract() {
+  async function handleSaveContract({ name, createNew } = {}) {
     if (!mapping) return;
     setSavingContract(true);
     try {
-      const res = await api.saveMapping(mapping);
+      const targetName = (name ?? mapping.name ?? "").trim() || mapping.name || "mapping";
+      const isNewFile = createNew !== undefined ? Boolean(createNew) : contractOrigin !== "saved";
+      const nextVersion = isNewFile
+        ? 1
+        : contractOrigin === "saved" && targetName === mapping.name
+          ? (mapping.version || 1) + 1
+          : mapping.version || 1;
+      const payload = { ...mapping, name: targetName, version: nextVersion };
+      const res = await api.saveMapping(payload, { createNew: isNewFile });
+      setMapping(res?.mapping || payload);
+      setContractOrigin("saved");
       toast.success(`Saved contract to mappings/${res.filename}`);
       const listRes = await api.getMappings();
       setSavedMappings(listRes?.mappings || []);
@@ -308,9 +322,10 @@ export default function MappingPage() {
                   id="saved-contract-select"
                   defaultValue=""
                   onChange={(e) => {
-                    const found = savedMappings.find((m) => m.name === e.target.value);
+                    const found = savedMappings.find((m) => getSavedContractKey(m) === e.target.value);
                     if (found) {
                       setMapping(found);
+                      setContractOrigin("saved");
                       setTarget(found.target_resource || "Patient");
                       setPreview(null);
                       toast.info(`Loaded contract "${found.name}"`);
@@ -321,11 +336,14 @@ export default function MappingPage() {
                   <option value="" disabled>
                     Select a saved mapping contract…
                   </option>
-                  {savedMappings.map((m) => (
-                    <option key={m.name} value={m.name}>
-                      {m.name} (v{m.version} • {m.target_resource} • {m.rules?.length || 0} rules)
-                    </option>
-                  ))}
+                  {savedMappings.map((m) => {
+                    const key = getSavedContractKey(m);
+                    return (
+                      <option key={key} value={key}>
+                        {m.name} (v{m.version} • {m.target_resource} • {m.rules?.length || 0} rules)
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
             )}
@@ -399,6 +417,7 @@ export default function MappingPage() {
         <MappingContractViewer
           mapping={mapping}
           approved={approved}
+          contractOrigin={contractOrigin}
           allHeaders={sampleKeys}
           mappedSources={mappedSet}
           unmappedHeaders={sampleKeys.filter((k) => !mappedSet.has(k))}

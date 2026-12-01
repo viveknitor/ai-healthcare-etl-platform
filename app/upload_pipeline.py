@@ -5,6 +5,7 @@ import time
 import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import asdict
+from datetime import date, timedelta
 
 from .connectors.medplum import MedplumClient
 from .logging_setup import get_logger
@@ -16,45 +17,127 @@ from .validation import validate_fhir
 
 log = get_logger("upload_pipeline")
 
+_BUILTIN_DATE_FMT_IDS: set[int] = (
+    set(range(14, 18)) | {22} | set(range(27, 37)) | set(range(45, 48)) | set(range(50, 59))
+)
+
+
+def _col_letter_to_index(col_letters: str) -> int:
+    """Convert Excel column letter(s) to 0-based integer index ('A'->0, 'AA'->26)."""
+    result = 0
+    for ch in col_letters.upper():
+        result = result * 26 + (ord(ch) - ord("A") + 1)
+    return result - 1
+
+
+def _excel_serial_to_iso(serial_str: str) -> str:
+    """Convert an Excel date serial number to an ISO 8601 date string (YYYY-MM-DD)."""
+    try:
+        serial = float(serial_str)
+        if serial < 1:
+            return serial_str
+        return (date(1899, 12, 30) + timedelta(days=int(serial))).strftime("%Y-%m-%d")
+    except Exception:
+        return serial_str
+
+
+def _collect_date_style_indices(z: zipfile.ZipFile, ns: dict[str, str]) -> set[int]:
+    """Return cellXf style indices in xl/styles.xml formatted as Excel dates."""
+    if "xl/styles.xml" not in z.namelist():
+        return set()
+    st_tree = ET.fromstring(z.read("xl/styles.xml"))
+    date_fmt_ids = set(_BUILTIN_DATE_FMT_IDS)
+    num_fmts_el = st_tree.find(".//ns:numFmts", ns)
+    if num_fmts_el is not None:
+        for fmt_el in num_fmts_el.findall("ns:numFmt", ns):
+            fid = int(fmt_el.get("numFmtId", "0"))
+            code = fmt_el.get("formatCode", "").lower()
+            if any(ch in code for ch in ("y", "d", "h")) and "general" not in code:
+                date_fmt_ids.add(fid)
+    date_style_indices: set[int] = set()
+    cell_xfs_el = st_tree.find(".//ns:cellXfs", ns)
+    if cell_xfs_el is not None:
+        for xf_idx, xf_el in enumerate(cell_xfs_el.findall("ns:xf", ns)):
+            if int(xf_el.get("numFmtId", "0")) in date_fmt_ids:
+                date_style_indices.add(xf_idx)
+    return date_style_indices
+
 
 def _parse_xlsx_bytes(data: bytes) -> list[dict]:
-    """Parse a Microsoft Excel (.xlsx) workbook directly using pure standard library zipfile/XML."""
+    """Parse a Microsoft Excel (.xlsx) workbook using pure stdlib zipfile/XML.
+
+    Supports shared strings (``t="s"``), inline strings (``t="inlineStr"``),
+    booleans (``t="b"``), sparse-row column alignment via cell ``r`` attributes,
+    and Excel numeric date-serial conversion via ``xl/styles.xml``.
+    """
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as z:
-            strings = []
-            if "xl/sharedStrings.xml" in z.namelist():
-                s_tree = ET.fromstring(z.read("xl/sharedStrings.xml"))
-                ns = {"ns": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
-                for si in s_tree.findall(".//ns:si", ns):
-                    t = si.find(".//ns:t", ns)
-                    strings.append(t.text if t is not None and t.text else "")
-
-            sheet_xml = z.read("xl/worksheets/sheet1.xml")
-            sheet_tree = ET.fromstring(sheet_xml)
             ns = {"ns": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 
-            rows = []
-            for row in sheet_tree.findall(".//ns:row", ns):
-                row_data = []
-                for c in row.findall("./ns:c", ns):
-                    t_attr = c.get("t")
-                    v_el = c.find("./ns:v", ns)
-                    val = v_el.text if v_el is not None else ""
-                    if t_attr == "s" and val.isdigit():
-                        val = strings[int(val)] if int(val) < len(strings) else val
-                    row_data.append(val)
-                if any(row_data):
-                    rows.append(row_data)
+            strings: list[str] = []
+            if "xl/sharedStrings.xml" in z.namelist():
+                ss_tree = ET.fromstring(z.read("xl/sharedStrings.xml"))
+                for si in ss_tree.findall(".//ns:si", ns):
+                    strings.append("".join(t.text or "" for t in si.findall(".//ns:t", ns)))
 
-            if not rows:
+            date_style_indices = _collect_date_style_indices(z, ns)
+
+            sheet_tree = ET.fromstring(z.read("xl/worksheets/sheet1.xml"))
+            sparse_rows: list[dict[int, str]] = []
+
+            for row_el in sheet_tree.findall(".//ns:row", ns):
+                row_dict: dict[int, str] = {}
+                for c_el in row_el.findall("./ns:c", ns):
+                    ref = c_el.get("r", "")
+                    col_letters = "".join(ch for ch in ref if ch.isalpha())
+                    col_idx = _col_letter_to_index(col_letters) if col_letters else len(row_dict)
+
+                    t_attr = c_el.get("t")
+                    s_attr = c_el.get("s")
+                    v_el = c_el.find("./ns:v", ns)
+
+                    if t_attr == "inlineStr":
+                        is_el = c_el.find("./ns:is", ns)
+                        val = "".join(t.text or "" for t in is_el.findall(".//ns:t", ns)) if is_el is not None else ""
+                    elif t_attr == "s":
+                        raw = v_el.text if v_el is not None else ""
+                        if raw and raw.isdigit():
+                            idx = int(raw)
+                            val = strings[idx] if idx < len(strings) else raw
+                        else:
+                            val = raw or ""
+                    elif t_attr == "b":
+                        raw = v_el.text if v_el is not None else ""
+                        val = "TRUE" if raw == "1" else ("FALSE" if raw == "0" else raw)
+                    elif t_attr in ("str", "e"):
+                        val = (v_el.text if v_el is not None else "") or ""
+                    else:
+                        raw = v_el.text if v_el is not None else ""
+                        style_idx = int(s_attr) if s_attr and s_attr.isdigit() else -1
+                        if raw and style_idx in date_style_indices:
+                            val = _excel_serial_to_iso(raw)
+                        else:
+                            val = raw or ""
+
+                    row_dict[col_idx] = val
+
+                if row_dict:
+                    sparse_rows.append(row_dict)
+
+            if not sparse_rows:
                 return []
-            headers = [str(h).strip() for h in rows[0]]
-            dict_rows = []
-            for r in rows[1:]:
+
+            all_col_indices = sorted({idx for row in sparse_rows for idx in row})
+            header_row = sparse_rows[0]
+            headers = [str(header_row.get(idx, "")).strip() for idx in all_col_indices]
+
+            dict_rows: list[dict] = []
+            for sparse in sparse_rows[1:]:
                 row_dict = {}
-                for i, h in enumerate(headers):
-                    if h:
-                        row_dict[h] = r[i].strip() if i < len(r) and isinstance(r[i], str) else (r[i] if i < len(r) else "")
+                for col_idx, header in zip(all_col_indices, headers):
+                    if header:
+                        raw_val = sparse.get(col_idx, "")
+                        row_dict[header] = raw_val.strip() if isinstance(raw_val, str) else (raw_val or "")
                 if any(row_dict.values()):
                     dict_rows.append(row_dict)
             return dict_rows

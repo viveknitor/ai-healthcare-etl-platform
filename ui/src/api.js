@@ -69,7 +69,10 @@ export const api = {
     call(`/medplum/live/${encodeURIComponent(resourceType)}/${encodeURIComponent(resourceId)}`, undefined, opts),
 
   getMappings: (opts) => call("/mappings", undefined, opts),
-  saveMapping: (mapping, opts) => call("/mappings/save", mapping, opts),
+  saveMapping: (mapping, opts = {}) => {
+    const { createNew = false, ...restOpts } = opts;
+    return call(`/mappings/save${createNew ? "?create_new=true" : ""}`, mapping, restOpts);
+  },
 
   uploadFile: async (file, opts = {}) => {
     const formData = new FormData();

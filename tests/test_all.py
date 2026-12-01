@@ -978,6 +978,128 @@ def test_request_with_retry_handles_medplum_ms_before_next():
     assert abs(slept[0] - 36.522) < 0.1
 
 
+def test_parse_xlsx_inline_str_sparse_dates_and_booleans():
+    """Verify inlineStr, sparse column alignment, booleans, and styles.xml date serials."""
+    import io
+    import zipfile
+    from datetime import date, timedelta
+    from app.upload_pipeline import _parse_xlsx_bytes
+
+    serial_dob = str((date(1985, 6, 15) - date(1899, 12, 30)).days)
+    serial_visit = f"{(date(2025, 8, 14) - date(1899, 12, 30)).days}.5"
+
+    bio = io.BytesIO()
+    with zipfile.ZipFile(bio, "w", zipfile.ZIP_DEFLATED) as zf:
+        styles_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            '<numFmts count="1">'
+            '<numFmt numFmtId="164" formatCode="yyyy-mm-dd"/>'
+            '</numFmts>'
+            '<cellXfs count="3">'
+            '<xf numFmtId="0"/>'
+            '<xf numFmtId="14"/>'
+            '<xf numFmtId="164"/>'
+            '</cellXfs>'
+            '</styleSheet>'
+        )
+        zf.writestr("xl/styles.xml", styles_xml)
+
+        # No sharedStrings.xml; uses inlineStr, sparse gap (B2 omitted), booleans,
+        # built-in date style (s=1), custom date style (s=2), plain numeric (s=0),
+        # and multi-letter column ref (AA).
+        sheet_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            '<sheetData>'
+            '<row r="1">'
+            '<c r="A1" t="inlineStr"><is><t>memid</t></is></c>'
+            '<c r="B1" t="inlineStr"><is><r><t>middle</t></r><r><t>_name</t></r></is></c>'
+            '<c r="C1" t="inlineStr"><is><t>dob</t></is></c>'
+            '<c r="D1" t="inlineStr"><is><t>visit_date</t></is></c>'
+            '<c r="E1" t="inlineStr"><is><t>active</t></is></c>'
+            '<c r="F1" t="inlineStr"><is><t>zip</t></is></c>'
+            '<c r="AA1" t="inlineStr"><is><t>note</t></is></c>'
+            '</row>'
+            '<row r="2">'
+            '<c r="A2" t="inlineStr"><is><t>M-100</t></is></c>'
+            f'<c r="C2" s="1"><v>{serial_dob}</v></c>'
+            f'<c r="D2" s="2"><v>{serial_visit}</v></c>'
+            '<c r="E2" t="b"><v>1</v></c>'
+            '<c r="F2" s="0"><v>90210</v></c>'
+            '<c r="AA2" t="str" s="1"><v>cached-text</v></c>'
+            '</row>'
+            '<row r="3">'
+            '<c r="A3" t="inlineStr"><is><t>M-200</t></is></c>'
+            '<c r="B3" t="inlineStr"><is><t>Lee</t></is></c>'
+            '<c r="E3" t="b"><v>0</v></c>'
+            '</row>'
+            '</sheetData>'
+            '</worksheet>'
+        )
+        zf.writestr("xl/worksheets/sheet1.xml", sheet_xml)
+
+    records = _parse_xlsx_bytes(bio.getvalue())
+    assert len(records) == 2
+    assert records[0] == {
+        "memid": "M-100",
+        "middle_name": "",
+        "dob": "1985-06-15",
+        "visit_date": "2025-08-14",
+        "active": "TRUE",
+        "zip": "90210",
+        "note": "cached-text",
+    }
+    assert records[1] == {
+        "memid": "M-200",
+        "middle_name": "Lee",
+        "dob": "",
+        "visit_date": "",
+        "active": "FALSE",
+        "zip": "",
+        "note": "",
+    }
+
+
+def test_save_mapping_create_new_and_list_mappings(tmp_path, monkeypatch):
+    """Verify create_new=True avoids overwriting existing contracts and list_mappings returns metadata."""
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.mapping import storage
+
+    monkeypatch.setattr(storage, "MAPPINGS_DIR", tmp_path)
+    client = TestClient(app)
+
+    base_payload = {
+        "name": "member_batch_patient",
+        "version": 1,
+        "target_resource": "Patient",
+        "status": "approved",
+        "constants": {"identifier[0].system": "http://hospital.smarthealth.org/memid"},
+        "metadata": {"source_table": "member_batch"},
+        "rules": [{"source": "memid", "target": "identifier[0].value", "required": True}],
+    }
+
+    r1 = client.post("/mappings/save?create_new=true", json=base_payload)
+    assert r1.status_code == 200
+    assert r1.json()["filename"] == "member_batch_patient.json"
+
+    r2 = client.post("/mappings/save?create_new=true", json=base_payload)
+    assert r2.status_code == 200
+    assert r2.json()["filename"] == "member_batch_patient_2.json"
+    assert r2.json()["mapping"]["name"] == "member_batch_patient_2"
+
+    list_resp = client.get("/mappings")
+    assert list_resp.status_code == 200
+    items = list_resp.json()["mappings"]
+    assert len(items) == 2
+    assert all("updated_at" in m and "metadata" in m for m in items)
+    assert (tmp_path / "member_batch_patient.json").exists()
+    assert (tmp_path / "member_batch_patient_2.json").exists()
+
+
+
+
 
 
 

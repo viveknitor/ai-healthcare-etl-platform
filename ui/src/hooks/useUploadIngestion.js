@@ -6,6 +6,12 @@ import {
   appendAllRemainingExtensionRules,
   appendSingleExtensionRule,
 } from "@/utils/extensionInference.js";
+import {
+  computeContractCompatibility,
+  generateUniqueContractName,
+  getSavedContractKey,
+  rankSavedContracts,
+} from "@/utils/mappingCompatibility.js";
 import { exportUploadBatchReport, downloadJsonFile } from "@/utils/exportReports.js";
 
 export const SAMPLE_PLANDATA_ROWS = [
@@ -142,6 +148,9 @@ export function useUploadIngestion() {
   const [llmMetrics, setLlmMetrics] = useState(null);
   const [healedChanges, setHealedChanges] = useState([]);
   const [savingContract, setSavingContract] = useState(false);
+  const [savedMappings, setSavedMappings] = useState([]);
+  const [selectedSavedContractKey, setSelectedSavedContractKey] = useState("");
+  const [contractOrigin, setContractOrigin] = useState(null); // null | "ai" | "saved"
   const [healingTrack, setHealingTrack] = useState({
     active: false,
     step: 0,
@@ -182,11 +191,21 @@ export function useUploadIngestion() {
     }
   }, [fileData, datasetName, targetResource, currentStep, setActiveBatch]);
 
+  const refreshSavedMappings = useCallback(async () => {
+    try {
+      const res = await api.getMappings();
+      setSavedMappings(res?.mappings || []);
+    } catch {
+      // ignore initial offline fetch errors
+    }
+  }, []);
+
   useEffect(() => {
+    refreshSavedMappings();
     return () => {
       streamAbortRef.current?.abort();
     };
-  }, []);
+  }, [refreshSavedMappings]);
 
   const rawHeaders = fileData?.headers || [];
   const allHeaders = selectedColumns.length > 0 ? selectedColumns : rawHeaders;
@@ -197,6 +216,14 @@ export function useUploadIngestion() {
   const unmappedHeaders = useMemo(
     () => allHeaders.filter((h) => !mappedSources.has(h)),
     [allHeaders, mappedSources]
+  );
+  const rankedSavedMappings = useMemo(
+    () => rankSavedContracts(savedMappings, allHeaders, targetResource),
+    [savedMappings, allHeaders, targetResource]
+  );
+  const activeCompatibility = useMemo(
+    () => (mapping ? computeContractCompatibility(mapping, allHeaders) : null),
+    [mapping, allHeaders]
   );
 
   let maxUnlockedStep = 1;
@@ -212,7 +239,11 @@ export function useUploadIngestion() {
       try {
         const filteredSample = pickColumns(data.sample_rows[0], cols);
         const m = await api.suggestMapping(filteredSample, targetResource);
-        setMapping(m);
+        const uniqueName = generateUniqueContractName(datasetName, targetResource, savedMappings);
+        const namedMapping = { ...m, name: uniqueName };
+        setMapping(namedMapping);
+        setContractOrigin("ai");
+        setSelectedSavedContractKey("");
         if (m.metadata?.llm_metrics) {
           setLlmMetrics(m.metadata.llm_metrics);
         }
@@ -223,7 +254,46 @@ export function useUploadIngestion() {
         setBusy("");
       }
     },
-    [fileData, selectedColumns, targetResource]
+    [fileData, selectedColumns, targetResource, datasetName, savedMappings]
+  );
+
+  const applySavedContractByKey = useCallback(
+    (contractKey, { advanceToStep2 = false } = {}) => {
+      if (!contractKey) {
+        setSelectedSavedContractKey("");
+        return false;
+      }
+      const found = savedMappings.find((m) => getSavedContractKey(m) === contractKey);
+      if (!found) return false;
+
+      const cloned = {
+        name: found.name,
+        version: found.version || 1,
+        target_resource: found.target_resource || targetResource,
+        status: found.status || "pending_review",
+        constants: { ...(found.constants || {}) },
+        metadata: { ...(found.metadata || {}) },
+        rules: (found.rules || []).map((r) => ({ ...r, args: { ...(r.args || {}) } })),
+      };
+      setMapping(cloned);
+      setContractOrigin("saved");
+      setSelectedSavedContractKey(contractKey);
+      if (cloned.target_resource) {
+        setTargetResource(cloned.target_resource);
+      }
+      setLlmMetrics(cloned.metadata?.llm_metrics || null);
+      setReport(null);
+      setIsValidated(false);
+      setIsDelivered(false);
+      setHealedChanges([]);
+      setError("");
+      toast.success(`Loaded saved contract "${cloned.name}" (v${cloned.version})`);
+      if (advanceToStep2) {
+        setCurrentStep(2);
+      }
+      return true;
+    },
+    [savedMappings, targetResource]
   );
 
   const initColumnsFromHeaders = (headers = []) => {
@@ -247,6 +317,8 @@ export function useUploadIngestion() {
     setError("");
     setReport(null);
     setMapping(null);
+    setContractOrigin(null);
+    setSelectedSavedContractKey("");
     setIsValidated(false);
     setIsDelivered(false);
     setHealedChanges([]);
@@ -258,6 +330,7 @@ export function useUploadIngestion() {
       setFileData(res);
       setDatasetName(file.name.replace(/\.[^/.]+$/, ""));
       const cols = initColumnsFromHeaders(res.headers || []);
+      refreshSavedMappings();
       toast.success(
         cols.length < (res.headers?.length || 0)
           ? `Loaded ${res.total_rows} records · Restored ${cols.length}/${res.headers.length} columns`
@@ -276,6 +349,8 @@ export function useUploadIngestion() {
     setError("");
     setReport(null);
     setMapping(null);
+    setContractOrigin(null);
+    setSelectedSavedContractKey("");
     setIsValidated(false);
     setIsDelivered(false);
     setHealedChanges([]);
@@ -294,6 +369,7 @@ export function useUploadIngestion() {
       setFileData(syntheticFileData);
       setDatasetName("PlanData-Member");
       initColumnsFromHeaders(headers);
+      refreshSavedMappings();
       toast.success("Loaded 3 sample PlanData rows");
     } catch (e) {
       setError(`Failed to load sample: ${e.message}`);
@@ -302,16 +378,26 @@ export function useUploadIngestion() {
     }
   };
 
-  const proceedFromStep1 = async () => {
+  const proceedFromStep1 = () => {
     if (!fileData) return;
     const cols = selectedColumns.length > 0 ? selectedColumns : fileData.headers || [];
     if (typeof window !== "undefined" && cols.length > 0) {
       localStorage.setItem(COL_PRESET_KEY(targetResource), JSON.stringify(cols));
     }
-    setCurrentStep(2);
-    if (!mapping) {
-      await synthesizeMapping(fileData, cols);
+    if (selectedSavedContractKey) {
+      const alreadyLoaded =
+        mapping &&
+        contractOrigin === "saved" &&
+        selectedSavedContractKey === getSavedContractKey(mapping);
+      if (alreadyLoaded) {
+        setCurrentStep(2);
+        return;
+      }
+      if (applySavedContractByKey(selectedSavedContractKey, { advanceToStep2: true })) {
+        return;
+      }
     }
+    setCurrentStep(2);
   };
 
   const approveMapping = (advanceStep = false) => {
@@ -322,11 +408,26 @@ export function useUploadIngestion() {
     if (advanceStep) setCurrentStep(3);
   };
 
-  const saveCurrentContract = async () => {
+  const saveCurrentContract = async ({ name, createNew } = {}) => {
     if (!mapping) return;
     setSavingContract(true);
     try {
-      const res = await api.saveMapping(mapping);
+      const targetName = (name ?? mapping.name ?? "").trim() || mapping.name || "mapping";
+      const isNewFile = createNew !== undefined ? Boolean(createNew) : contractOrigin !== "saved";
+      const nextVersion = isNewFile
+        ? 1
+        : contractOrigin === "saved" && targetName === mapping.name
+          ? (mapping.version || 1) + 1
+          : mapping.version || 1;
+      const payload = { ...mapping, name: targetName, version: nextVersion };
+      const res = await api.saveMapping(payload, { createNew: isNewFile });
+      const savedObj = res?.mapping || payload;
+      setMapping(savedObj);
+      setContractOrigin("saved");
+      if (res?.filename) {
+        setSelectedSavedContractKey(res.filename);
+      }
+      await refreshSavedMappings();
       toast.success(`Saved contract to mappings/${res.filename}`);
     } catch (e) {
       toast.error(`Failed to save contract: ${e.message}`);
@@ -923,6 +1024,13 @@ export function useUploadIngestion() {
     llmMetrics,
     healedChanges,
     savingContract,
+    savedMappings: rankedSavedMappings,
+    selectedSavedContractKey,
+    setSelectedSavedContractKey,
+    contractOrigin,
+    activeCompatibility,
+    refreshSavedMappings,
+    applySavedContractByKey,
     healingTrack,
     statusFilter,
     setStatusFilter,

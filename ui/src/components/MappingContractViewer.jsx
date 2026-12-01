@@ -30,6 +30,7 @@ export default function MappingContractViewer({
   onAddRule,
   onSaveContract,
   savingContract = false,
+  contractOrigin = null,
   approved,
   allHeaders = [],
   mappedSources = new Set(),
@@ -42,12 +43,25 @@ export default function MappingContractViewer({
   const [ruleSearch, setRuleSearch] = useState("");
   const [ruleFilter, setRuleFilter] = useState("ALL"); // "ALL" | "REQUIRED" | "OPTIONAL"
   const [showAddRuleForm, setShowAddRuleForm] = useState(false);
+  const [showSaveBar, setShowSaveBar] = useState(false);
+  const [saveNameInput, setSaveNameInput] = useState("");
   const [newSrc, setNewSrc] = useState("");
   const [newTgt, setNewTgt] = useState("extension[0].valueString");
   const [newTransform, setNewTransform] = useState("direct");
   const [openRationaleIdx, setOpenRationaleIdx] = useState(null);
 
   if (!mapping) return null;
+
+  const openSaveDialog = () => {
+    setSaveNameInput(mapping.name || "mapping");
+    setShowSaveBar((v) => !v);
+  };
+
+  const submitSave = async (createNew) => {
+    const cleanName = saveNameInput.trim() || mapping.name || "mapping";
+    await onSaveContract?.({ name: cleanName, createNew });
+    setShowSaveBar(false);
+  };
 
   const rules = mapping.rules || [];
   const totalCols = allHeaders.length;
@@ -132,7 +146,7 @@ export default function MappingContractViewer({
               size="sm"
               variant="secondary"
               loading={savingContract}
-              onClick={onSaveContract}
+              onClick={openSaveDialog}
             >
               <Save className="h-3.5 w-3.5" aria-hidden="true" />
               Save Contract
@@ -140,6 +154,58 @@ export default function MappingContractViewer({
           )}
         </div>
       </div>
+
+      {showSaveBar && onSaveContract && (
+        <div className="flex flex-wrap items-end justify-between gap-3 rounded-[var(--radius-md)] border border-[var(--brand-border)] bg-[var(--brand-bg)]/40 p-3">
+          <div className="flex-1 min-w-[220px] space-y-1">
+            <label htmlFor="contract-save-name" className="block text-xs font-semibold text-[var(--text-secondary)]">
+              Contract Name (saved to <code>mappings/&lt;name&gt;.json</code>)
+            </label>
+            <input
+              id="contract-save-name"
+              type="text"
+              value={saveNameInput}
+              onChange={(e) => setSaveNameInput(e.target.value)}
+              placeholder="e.g. member_data_patient"
+              className="h-[34px] w-full rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 font-mono text-xs text-[var(--text-primary)]"
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {contractOrigin === "saved" ? (
+              <>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  loading={savingContract}
+                  onClick={() => submitSave(false)}
+                >
+                  Update Existing
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  loading={savingContract}
+                  onClick={() => submitSave(true)}
+                >
+                  Save as New File
+                </Button>
+              </>
+            ) : (
+              <Button
+                size="sm"
+                variant="primary"
+                loading={savingContract}
+                onClick={() => submitSave(true)}
+              >
+                Save New Contract
+              </Button>
+            )}
+            <Button size="sm" variant="ghost" onClick={() => setShowSaveBar(false)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
 
       {/* Field Coverage Bar */}
       {totalCols > 0 && (

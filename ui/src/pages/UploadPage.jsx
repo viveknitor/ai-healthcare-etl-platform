@@ -61,6 +61,11 @@ export default function UploadPage() {
           allHeaders={s.allHeaders}
           mappedSources={s.mappedSources}
           unmappedHeaders={s.unmappedHeaders}
+          savedMappings={s.savedMappings}
+          selectedSavedContractKey={s.selectedSavedContractKey}
+          onSelectSavedContract={(key) => s.applySavedContractByKey(key)}
+          contractOrigin={s.contractOrigin}
+          compatibility={s.activeCompatibility}
           onSynthesize={() => s.synthesizeMapping()}
           onApprove={s.approveMapping}
           onSaveContract={s.saveCurrentContract}

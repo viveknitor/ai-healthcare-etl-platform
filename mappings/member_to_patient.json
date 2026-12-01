@@ -1,0 +1,323 @@
+{
+  "name": "member_to_patient",
+  "version": 1,
+  "target_resource": "Patient",
+  "status": "pending_review",
+  "constants": {
+    "identifier[0].system": "http://hl7.org/fhir/sid/us-ssn",
+    "identifier[0].type.text": "SSN",
+    "identifier[1].system": "http://example.org/identifiers/member-id",
+    "identifier[1].type.text": "Member ID",
+    "identifier[2].system": "http://example.org/identifiers/entity-id",
+    "identifier[2].type.text": "Entity ID",
+    "identifier[3].system": "http://example.org/identifiers/umin",
+    "identifier[3].type.text": "UMIN",
+    "identifier[4].system": "http://example.org/identifiers/secondary-id",
+    "identifier[4].type.text": "Secondary ID",
+    "identifier[5].system": "http://example.org/identifiers/enterprise-id",
+    "identifier[5].type.text": "Enterprise ID",
+    "identifier[6].system": "http://example.org/identifiers/external-id",
+    "identifier[6].type.text": "External ID",
+    "extension[0].url": "http://hl7.org/fhir/us/core/StructureDefinition/us-core-ethnicity",
+    "extension[1].url": "http://example.org/fhir/StructureDefinition/median-income",
+    "extension[2].url": "http://example.org/fhir/StructureDefinition/is-vip",
+    "extension[3].url": "http://example.org/fhir/StructureDefinition/is-subscriber",
+    "extension[4].url": "http://example.org/fhir/StructureDefinition/eligibility-office-id",
+    "extension[5].url": "http://hl7.org/fhir/StructureDefinition/patient-genderIdentity",
+    "contact[0].relationship[0].coding[0].code": "N",
+    "contact[0].relationship[0].coding[0].system": "http://terminology.hl7.org/CodeSystem/v2-0131",
+    "contact[1].relationship[0].coding[0].code": "C",
+    "contact[1].relationship[0].coding[0].system": "http://terminology.hl7.org/CodeSystem/v2-0131"
+  },
+  "metadata": {
+    "llm_metrics": {
+      "model": "gemini-3.5-flash",
+      "prompt_tokens": 1201,
+      "completion_tokens": 2480,
+      "total_tokens": 5555,
+      "cost_usd": 0.000834,
+      "cost_formatted": "$0.00083",
+      "latency_ms": 18635.61
+    }
+  },
+  "rules": [
+    {
+      "source": "ssn",
+      "target": "identifier[0].value",
+      "transform": "strip",
+      "args": {},
+      "required": false,
+      "confidence": 0.98,
+      "rationale": "Social Security Number maps to standard US SSN identifier."
+    },
+    {
+      "source": "memid",
+      "target": "identifier[1].value",
+      "transform": "strip",
+      "args": {},
+      "required": false,
+      "confidence": 0.95,
+      "rationale": "Member identifier maps to member ID FHIR identifier element."
+    },
+    {
+      "source": "entityid",
+      "target": "identifier[2].value",
+      "transform": "strip",
+      "args": {},
+      "required": false,
+      "confidence": 0.9,
+      "rationale": "Internal entity identifier maps to custom entity identifier entry."
+    },
+    {
+      "source": "umin",
+      "target": "identifier[3].value",
+      "transform": "strip",
+      "args": {},
+      "required": false,
+      "confidence": 0.9,
+      "rationale": "Universal/unique medical identifier token."
+    },
+    {
+      "source": "secondaryid",
+      "target": "identifier[4].value",
+      "transform": "strip",
+      "args": {},
+      "required": false,
+      "confidence": 0.9,
+      "rationale": "Secondary patient identifier mapping."
+    },
+    {
+      "source": "enterpriseid",
+      "target": "identifier[5].value",
+      "transform": "strip",
+      "args": {},
+      "required": false,
+      "confidence": 0.92,
+      "rationale": "Enterprise master patient index/identifier token."
+    },
+    {
+      "source": "ExternalId",
+      "target": "identifier[6].value",
+      "transform": "strip",
+      "args": {},
+      "required": false,
+      "confidence": 0.92,
+      "rationale": "External system reference identifier token."
+    },
+    {
+      "source": "fullname",
+      "target": "name[0].text",
+      "transform": "strip",
+      "args": {},
+      "required": false,
+      "confidence": 0.95,
+      "rationale": "Full display name maps directly to Patient.name[0].text."
+    },
+    {
+      "source": "sex",
+      "target": "gender",
+      "transform": "map",
+      "args": {
+        "M": "male",
+        "F": "female",
+        "O": "other",
+        "default": "unknown"
+      },
+      "required": false,
+      "confidence": 0.98,
+      "rationale": "Administrative gender mapped to FHIR administrative gender value set."
+    },
+    {
+      "source": "dob",
+      "target": "birthDate",
+      "transform": "date",
+      "args": {},
+      "required": false,
+      "confidence": 0.95,
+      "rationale": "Patient birth date parsed into YYYY-MM-DD standard date."
+    },
+    {
+      "source": "deathdate",
+      "target": "deceasedDateTime",
+      "transform": "date",
+      "args": {},
+      "required": false,
+      "confidence": 0.95,
+      "rationale": "Patient death timestamp/date."
+    },
+    {
+      "source": "status",
+      "target": "active",
+      "transform": "map",
+      "args": {
+        "ACTIVE": true,
+        "A": true,
+        "TERM": false,
+        "T": false,
+        "default": true
+      },
+      "required": false,
+      "confidence": 0.9,
+      "rationale": "Maps patient record administrative active status boolean."
+    },
+    {
+      "source": "marital",
+      "target": "maritalStatus.coding[0].code",
+      "transform": "strip",
+      "args": {},
+      "required": false,
+      "confidence": 0.85,
+      "rationale": "Marital status code."
+    },
+    {
+      "source": "multiplebirth",
+      "target": "multipleBirthBoolean",
+      "transform": "direct",
+      "args": {
+        "0": false,
+        "1": true,
+        "Y": true,
+        "N": false
+      },
+      "required": false,
+      "confidence": 0.9,
+      "rationale": "Multiple birth indicator mapped to strict camelCase FHIR standard element multipleBirthBoolean."
+    },
+    {
+      "source": "primarylanguage",
+      "target": "communication[0].language.coding[0].code",
+      "transform": "strip",
+      "args": {},
+      "required": false,
+      "confidence": 0.9,
+      "rationale": "Primary communication language code."
+    },
+    {
+      "source": "guardian",
+      "target": "contact[0].name.text",
+      "transform": "strip",
+      "args": {},
+      "required": false,
+      "confidence": 0.88,
+      "rationale": "Patient guardian identifier or name mapped to contact record."
+    },
+    {
+      "source": "headofhouse",
+      "target": "contact[1].name.text",
+      "transform": "strip",
+      "args": {},
+      "required": false,
+      "confidence": 0.85,
+      "rationale": "Head of household mapped to additional contact entity."
+    },
+    {
+      "source": "obs_ethnicid",
+      "target": "extension[0].valueString",
+      "transform": "strip",
+      "args": {},
+      "required": false,
+      "confidence": 0.85,
+      "rationale": "Observed ethnicity identifier extension."
+    },
+    {
+      "source": "medincome",
+      "target": "extension[1].valueDecimal",
+      "transform": "direct",
+      "args": {},
+      "required": false,
+      "confidence": 0.8,
+      "rationale": "Median income SDoH attribute mapped to extension decimal value."
+    },
+    {
+      "source": "isvip",
+      "target": "extension[2].valueBoolean",
+      "transform": "direct",
+      "args": {
+        "0": false,
+        "1": true,
+        "Y": true,
+        "N": false
+      },
+      "required": false,
+      "confidence": 0.9,
+      "rationale": "VIP patient indicator mapped to custom extension boolean."
+    },
+    {
+      "source": "issubscriber",
+      "target": "extension[3].valueBoolean",
+      "transform": "direct",
+      "args": {
+        "0": false,
+        "1": true,
+        "Y": true,
+        "N": false
+      },
+      "required": false,
+      "confidence": 0.9,
+      "rationale": "Subscriber status indicator mapped to extension boolean."
+    },
+    {
+      "source": "EligibilityOfficeId",
+      "target": "extension[4].valueString",
+      "transform": "strip",
+      "args": {},
+      "required": false,
+      "confidence": 0.85,
+      "rationale": "Eligibility office reference ID stored in extension string."
+    },
+    {
+      "source": "GenderIdentityId",
+      "target": "extension[5].valueString",
+      "transform": "strip",
+      "args": {},
+      "required": false,
+      "confidence": 0.85,
+      "rationale": "Gender Identity ID mapped to standard FHIR gender identity extension extension[n].valueString."
+    },
+    {
+      "source": "lastupdate",
+      "target": "extension[6].valueString",
+      "transform": "direct",
+      "args": {},
+      "required": false,
+      "confidence": 0.85,
+      "rationale": "Mapped source column lastupdate to FHIR R4 extension"
+    },
+    {
+      "source": "updateid",
+      "target": "extension[7].valueString",
+      "transform": "direct",
+      "args": {},
+      "required": false,
+      "confidence": 0.85,
+      "rationale": "Mapped source column updateid to FHIR R4 extension"
+    },
+    {
+      "source": "createid",
+      "target": "extension[8].valueString",
+      "transform": "direct",
+      "args": {},
+      "required": false,
+      "confidence": 0.85,
+      "rationale": "Mapped source column createid to FHIR R4 extension"
+    },
+    {
+      "source": "createdate",
+      "target": "extension[9].valueString",
+      "transform": "direct",
+      "args": {},
+      "required": false,
+      "confidence": 0.85,
+      "rationale": "Mapped source column createdate to FHIR R4 extension"
+    },
+    {
+      "source": "externalediting",
+      "target": "extension[10].valueString",
+      "transform": "direct",
+      "args": {},
+      "required": false,
+      "confidence": 0.85,
+      "rationale": "Mapped source column externalediting to FHIR R4 extension"
+    }
+  ]
+}

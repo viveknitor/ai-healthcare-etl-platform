@@ -415,7 +415,7 @@ export default function Step1SourceIntake({
 
             <p className="m-0 text-xs leading-relaxed text-[var(--text-muted)]">
               {fileData
-                ? "Dataset loaded. Click Next Step to synthesize FHIR R4 mappings:"
+                ? "Dataset loaded. Click Next Step to configure or synthesize FHIR R4 mappings:"
                 : "Upload a file to start. Four stages run in sequence:"}
             </p>
 
@@ -424,6 +424,12 @@ export default function Step1SourceIntake({
                 const Icon = st.icon;
                 const isDone = Boolean(fileData && st.doneWhenLoaded);
                 const isNextReady = Boolean(fileData && st.num === 2);
+                const stageDesc = st.desc;
+                const stageBadge = isDone
+                  ? "Done"
+                  : isNextReady
+                    ? "Ready"
+                    : st.idleTag;
                 return (
                   <li
                     key={st.num}
@@ -438,13 +444,13 @@ export default function Step1SourceIntake({
                           {st.num}. {st.name}
                         </div>
                         <div className="text-xs text-[var(--text-muted)]">
-                          {st.desc}
+                          {stageDesc}
                         </div>
                       </div>
                     </div>
 
                     <Badge tone={isDone ? "ok" : isNextReady ? "brand" : "neutral"} className="shrink-0">
-                      {isDone ? "Done" : isNextReady ? "Ready" : st.idleTag}
+                      {stageBadge}
                     </Badge>
                   </li>
                 );

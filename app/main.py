@@ -307,8 +307,8 @@ def get_all_mappings():
 
 
 @app.post("/mappings/save")
-def save_mapping_endpoint(mapping: MappingConfig):
-    filename = save_mapping(mapping)
+def save_mapping_endpoint(mapping: MappingConfig, create_new: bool = False):
+    filename = save_mapping(mapping, create_new=create_new)
     return {"ok": True, "filename": filename, "mapping": mapping}
 
 
