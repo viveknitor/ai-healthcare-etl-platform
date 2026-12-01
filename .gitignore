@@ -53,3 +53,9 @@ Thumbs.db
 # Runtime Telemetry State
 data/telemetry.json
 data/*.tmp
+_bmad/
+_bmad-output/
+.agents/
+.agent/
+agents_flow.md
+UI_BACKEND_ARCHITECTURE_FLOW.md
