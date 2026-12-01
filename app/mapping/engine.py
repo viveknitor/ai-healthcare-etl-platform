@@ -94,8 +94,10 @@ _COMMON_DATE_FORMATS = [
     "%b %d, %Y",
     "%B %d, %Y",
     "%d-%b-%Y",
+    "%d-%B-%Y",
     "%d-%b-%y",
     "%d %b %Y",
+    "%d %B %Y",
 ]
 
 
@@ -110,7 +112,7 @@ def normalize_fhir_datetime(v: Any, target_path: str = "") -> str:
     """
     if v is None or v is MISSING:
         return ""
-    s = str(v).strip()
+    s = re.sub(r"^(?:dob|birth\s*date|date)\s*[:=-]\s*", "", str(v).strip(), flags=re.I).strip()
     if not s or s.lower() in SENTINEL_NULLS:
         return ""
 
@@ -186,7 +188,7 @@ def _date(v: Any, args: dict | None = None, target_path: str = "") -> str:
         args = {}
     if v is None or v is MISSING:
         return ""
-    s = str(v).strip()
+    s = re.sub(r"^(?:dob|birth\s*date|date)\s*[:=-]\s*", "", str(v).strip(), flags=re.I).strip()
     if not s or s.lower() in SENTINEL_NULLS:
         return ""
 

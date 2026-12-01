@@ -421,4 +421,54 @@ describe("Redesigned UI components", () => {
     expect(screen.getByText("M10")).toBeInTheDocument();
     expect(screen.queryByText("M11")).not.toBeInTheDocument();
   });
+
+  it("EditRecordModal displays FHIR normalized date preview for valid non-ISO dates like 08-Apr-1990", () => {
+    render(
+      <EditRecordModal
+        editingRow={{
+          sourceId: "MEM000000000110",
+          data: { memid: "MEM000000000110", dob: "08-Apr-1990" },
+          errors: [],
+        }}
+        editingError=""
+        headers={["memid", "dob"]}
+        onClose={() => {}}
+        onSave={() => {}}
+      />
+    );
+    expect(screen.getByText("FHIR: 1990-04-08")).toBeInTheDocument();
+  });
+
+  it("groupFixableQuarantineIssues groups DOB: prefixes and not_available placeholders for Mass Fix", () => {
+    const results = [
+      {
+        source_id: "MEM-35",
+        status: "invalid",
+        source_record: { memid: "MEM-35", dob: "DOB: 1992-02-28" },
+        errors: ["1 validation error for Patient\nbirthDate\n  Value error, input_value='DOB:'"],
+      },
+      {
+        source_id: "MEM-1",
+        status: "invalid",
+        source_record: { memid: "MEM-1", dob: "not_available" },
+        errors: ["1 validation error for Patient\nbirthDate\n  Value error, input_value='not_available'"],
+      },
+      {
+        source_id: "MEM-43",
+        status: "invalid",
+        source_record: { memid: "MEM-43", dob: "not_available" },
+        errors: ["1 validation error for Patient\nbirthDate\n  Value error, input_value='not_available'"],
+      },
+    ];
+
+    const groups = groupFixableQuarantineIssues(results);
+    const dateGroup = groups.find((g) => g.category === "date_format");
+    const placeholderGroup = groups.find((g) => g.category === "placeholder_date");
+
+    expect(dateGroup?.count).toBe(1);
+    expect(dateGroup?.fixes[0].suggestedFix).toBe("1992-02-28");
+    expect(placeholderGroup?.count).toBe(2);
+    expect(placeholderGroup?.buttonLabel).toBe("Clear Placeholder Dates");
+    expect(placeholderGroup?.fixes[0].suggestedFix).toBe("");
+  });
 });
