@@ -28,7 +28,10 @@ function clampIsoCalendarDate(iso) {
  * Deterministically normalize common healthcare date formats to ISO YYYY-MM-DD locally (zero PHI to LLM).
  */
 export function normalizeLocalDateToIso(rawVal) {
-  const s = String(rawVal ?? "").trim();
+  const s = String(rawVal ?? "")
+    .trim()
+    .replace(/^(?:dob|birth\s*date|date)\s*[:=-]\s*/i, "")
+    .trim();
   if (!s) return null;
 
   // 1. Excel serial date
@@ -177,7 +180,11 @@ export function parseHumanDiagnostic(rawErr, rowData = {}, sourceId = "") {
     const valMatch = str.match(/input_value='([^']+)'/);
     const rawFromErr = valMatch ? valMatch[1] : "";
     const matchingCol = resolveBirthDateColumn(rowData, rawFromErr);
-    const badVal = rawFromErr || String(rowData[matchingCol] ?? "").trim();
+    const colVal = String(rowData[matchingCol] ?? "").trim();
+    const badVal =
+      colVal && (!rawFromErr || (colVal.startsWith(rawFromErr) && colVal.length > rawFromErr.length))
+        ? colVal
+        : rawFromErr || colVal;
 
     const serialDate = convertExcelSerialToIso(badVal);
     if (serialDate) {
@@ -192,6 +199,23 @@ export function parseHumanDiagnostic(rawErr, rowData = {}, sourceId = "") {
         aiInstructions: [
           `Apply '${serialDate}' to '${matchingCol}' with the 1-click converter.`,
           "Select Save & Re-Validate to promote out of quarantine.",
+        ],
+      };
+    }
+
+    const PLACEHOLDER_DATE_RE = /^(not[_\s-]?available|unavailable|unknown|tbd|missing|n\/?a|none|null|-+|\?+)$/i;
+    if (PLACEHOLDER_DATE_RE.test(badVal)) {
+      return {
+        category: "placeholder_date",
+        field: "birthDate",
+        col: matchingCol,
+        title: "Placeholder Value in Date of Birth",
+        explanation: `The value '${badVal}' in '${matchingCol}' is a placeholder rather than a valid date. Since birthDate is optional in FHIR R4, clearing it allows the record to pass validation.`,
+        badValue: badVal,
+        suggestedFix: "",
+        aiInstructions: [
+          `Click 'Clear Placeholder' to remove '${badVal}' from '${matchingCol}', or enter a valid YYYY-MM-DD date.`,
+          "Select Save & Re-Validate.",
         ],
       };
     }
@@ -310,8 +334,9 @@ export function formatHumanTableRowError(rawErr, sourceId = "") {
   if (!rawErr) return "";
   const diag = parseHumanDiagnostic(rawErr, {}, sourceId);
   if (!diag) return String(rawErr);
-  if (diag.suggestedFix && diag.suggestedFix !== "YYYY-MM-DD") {
-    return `${diag.field}: ${diag.title} — Suggested fix: '${diag.suggestedFix}'`;
+  if (diag.suggestedFix !== null && diag.suggestedFix !== undefined && diag.suggestedFix !== "YYYY-MM-DD") {
+    const fixText = diag.suggestedFix === "" ? "Clear placeholder" : `'${diag.suggestedFix}'`;
+    return `${diag.field}: ${diag.title} — Suggested fix: ${fixText}`;
   }
   const summary = diag.explanation.length > 108 ? `${diag.explanation.slice(0, 108)}…` : diag.explanation;
   return `${diag.title}: ${summary}`;
@@ -328,17 +353,29 @@ export function groupFixableQuarantineIssues(results = [], allRows = []) {
     if (!isInvalid || !r.errors?.length) return;
     const rowData = r.source_record || allRows[index] || {};
     const diag = parseHumanDiagnostic(r.errors, rowData, r.source_id);
-    if (!diag || !diag.col || !diag.suggestedFix || diag.suggestedFix === "YYYY-MM-DD") return;
+    if (
+      !diag ||
+      !diag.col ||
+      diag.suggestedFix === null ||
+      diag.suggestedFix === undefined ||
+      diag.suggestedFix === "YYYY-MM-DD"
+    ) {
+      return;
+    }
 
     const category = diag.category || (diag.field === "birthDate" ? "date_format" : diag.field);
     if (!groups.has(category)) {
       const label =
         category === "date_format"
           ? "Date format"
+          : category === "placeholder_date"
+          ? "Placeholder date"
           : diag.title;
       const buttonLabel =
         category === "date_format"
           ? "Fix All Date Issues"
+          : category === "placeholder_date"
+          ? "Clear Placeholder Dates"
           : `Fix All ${diag.field} Issues`;
       groups.set(category, {
         category,

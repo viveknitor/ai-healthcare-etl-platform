@@ -1,6 +1,10 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { Stethoscope, Sparkles, Plus, X, Save, CheckCircle2 } from "lucide-react";
-import { parseHumanDiagnostic, formatHumanTableRowError } from "@/utils/errorDiagnostics.js";
+import {
+  parseHumanDiagnostic,
+  formatHumanTableRowError,
+  normalizeLocalDateToIso,
+} from "@/utils/errorDiagnostics.js";
 import AppDialog from "@/components/ui/Dialog.jsx";
 import Button from "@/components/ui/Button.jsx";
 import Badge from "@/components/ui/Badge.jsx";
@@ -65,16 +69,19 @@ export default function EditRecordModal({
         formData[k] === diagnostic?.badValue
     );
 
-  const resolvedFixCol = diagnostic?.suggestedFix ? resolveFixCol(diagnostic.col) : null;
+  const hasSuggestedFix =
+    diagnostic?.suggestedFix !== null &&
+    diagnostic?.suggestedFix !== undefined &&
+    diagnostic?.suggestedFix !== "YYYY-MM-DD";
+  const resolvedFixCol = hasSuggestedFix ? resolveFixCol(diagnostic.col) : null;
   const isFixApplied = Boolean(
-    diagnostic?.suggestedFix &&
-      diagnostic.suggestedFix !== "YYYY-MM-DD" &&
+    hasSuggestedFix &&
       resolvedFixCol &&
       String(formData[resolvedFixCol] ?? "").trim() === String(diagnostic.suggestedFix).trim()
   );
 
   const handleApplyAutoFix = (suggestedValue, targetCol) => {
-    if (!suggestedValue) return;
+    if (suggestedValue === null || suggestedValue === undefined) return;
     const colToUpdate = resolveFixCol(targetCol);
     if (colToUpdate) {
       setFormData((prev) => ({ ...prev, [colToUpdate]: suggestedValue }));
@@ -168,7 +175,7 @@ export default function EditRecordModal({
                   </p>
                 </div>
 
-                {diagnostic.suggestedFix && diagnostic.suggestedFix !== "YYYY-MM-DD" && (
+                {hasSuggestedFix && (
                   <Button
                     size="sm"
                     variant={isFixApplied ? "secondary" : "success"}
@@ -183,12 +190,16 @@ export default function EditRecordModal({
                     {isFixApplied ? (
                       <>
                         <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-                        Applied: {diagnostic.suggestedFix}
+                        {diagnostic.suggestedFix === ""
+                          ? "Cleared Placeholder"
+                          : `Applied: ${diagnostic.suggestedFix}`}
                       </>
                     ) : (
                       <>
                         <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                        Apply Fix: {diagnostic.suggestedFix}
+                        {diagnostic.suggestedFix === ""
+                          ? "Clear Placeholder"
+                          : `Apply Fix: ${diagnostic.suggestedFix}`}
                       </>
                     )}
                   </Button>
@@ -259,6 +270,16 @@ export default function EditRecordModal({
                 ) || diagnostic?.col === col;
                 const isMissing = !formData[col] && isErrCol;
                 const inputId = `edit-field-${col}`;
+                const rawFieldVal = String(formData[col] ?? "").trim();
+                const isDateCol =
+                  col.toLowerCase() === "dob" || col.toLowerCase().includes("birthdate");
+                const normalizedFhirDate =
+                  !isErrCol &&
+                  isDateCol &&
+                  rawFieldVal &&
+                  !/^\d{4}-\d{2}-\d{2}$/.test(rawFieldVal)
+                    ? normalizeLocalDateToIso(rawFieldVal)
+                    : null;
 
                 return (
                   <div
@@ -271,7 +292,7 @@ export default function EditRecordModal({
                     )}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         <label
                           htmlFor={inputId}
                           className={cn(
@@ -283,6 +304,9 @@ export default function EditRecordModal({
                         </label>
                         {isErrCol && (
                           <Badge tone="bad">{isMissing ? "Missing" : "Invalid"}</Badge>
+                        )}
+                        {normalizedFhirDate && (
+                          <Badge tone="ok">FHIR: {normalizedFhirDate}</Badge>
                         )}
                       </div>
                       <button
